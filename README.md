@@ -142,3 +142,7 @@ On Windows, an installed OpenCode desktop client can provide `opencode-cli.exe`.
 Codex and OpenCode workers can delegate work to [temporary subagents](docs/temporary-subagents.md) on the same device and review their evidence before submitting the parent task.
 
 Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build a self-contained Windows client ZIP. The coordination service and worker run from this repository.
+
+## Back up a Git checkpoint
+
+Commit each independently verified change. Run `./tools/backup-git.ps1` to back up the current commit, or pass `-Revision` with a commit or tag. The script stores a full bundle beside the repository, clones into a new directory under `build`, checks the restored commit hash, and runs `git fsck --full`. Repeating the command verifies the existing bundle and leaves earlier backups in place. Use the [coordination recovery guide](docs/connectivity.md#back-up-and-restore-the-coordination-service) for runtime data.
