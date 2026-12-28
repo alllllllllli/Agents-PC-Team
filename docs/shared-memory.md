@@ -30,6 +30,15 @@ Include `memory_refs` alongside `request_id`, `agent_id`, and `title` in the own
 
 Claimed assignments carry the granted URIs. The worker retrieves each through `POST /worker/tasks/memory` with the task ID, claim attempt, and URI. To delegate a URI, the member includes it in the subtask's `memory_refs`. Omit that field to delegate without OpenViking documents. Use `memory_refs` on `POST /team/tasks/reassign` to grant access to the new assignee.
 
-The API and device worker support task grants. Grant selection in Qt and automatic selection by the coordinator remain pending.
+## Select documents during automatic dispatch
+
+Set `AGENTS_PC_TEAM_MEMORY_CATALOG` on the coordinator host to a JSON object containing up to eight approved document URIs and short descriptions. Use descriptions of up to 240 characters that help the lead choose relevant documents. Enable OpenViking on the coordination service before adding the catalog.
+
+```powershell
+$env:AGENTS_PC_TEAM_MEMORY_CATALOG = '{"viking://resources/projects/agents-pc-team/setup.md":"Project setup and verification steps"}'
+node services/worker-control/coordinate.mjs --watch
+```
+
+The lead receives the listed URIs and descriptions when it plans a task. It can attach an exact selection from the catalog. The worker receives the selected documents using its active lease. An empty catalog permits dispatch without document grants.
 
 A local integration check used a live OpenViking project document and a real coordination service with temporary data. A paired Windows worker claimed the task, retrieved its granted document, and submitted evidence that the owner accepted. The worker's task callback checked the document text directly. The runtime adapter was covered separately by the memory and subagent integration tests with a test execution callback.
