@@ -1,4 +1,3 @@
-#include "agents_pc_team/team_model.hpp"
 #include "local_sessions.hpp"
 #include "session_index_sync.hpp"
 
@@ -12,7 +11,9 @@
 #include <QDir>
 #include <QFutureWatcher>
 #include <QFont>
+#include <QFormLayout>
 #include <QFrame>
+#include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -29,12 +30,12 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
-#include <QSizePolicy>
 #include <QStandardPaths>
 #include <QStackedWidget>
 #include <QStringList>
 #include <QTimer>
 #include <QTextEdit>
+#include <QTreeWidget>
 #include <QUrl>
 #include <QUrlQuery>
 #include <QUuid>
@@ -43,101 +44,16 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <array>
-#include <optional>
-#include <string>
-#include <vector>
 
 namespace {
 
-using agents_pc_team::contracts::Agent;
-using agents_pc_team::contracts::AgentRole;
-using agents_pc_team::contracts::AgentStatus;
-using agents_pc_team::contracts::Device;
-using agents_pc_team::contracts::Task;
-using agents_pc_team::contracts::TaskLifecycle;
-
-struct PreviewData {
-    std::vector<Agent> agents;
-    std::vector<Device> devices;
-    std::vector<Task> tasks;
-};
-
-PreviewData make_preview_data() {
-    PreviewData data;
-
-    Device workstation{"device-windows", "team-preview", "Windows 主机", "Windows"};
-    workstation.presence = agents_pc_team::contracts::DevicePresence::online;
-    workstation.agent_ids = {"agent-lead", "agent-desktop"};
-
-    Device android{"device-android", "team-preview", "Android 手机", "Android"};
-    android.presence = agents_pc_team::contracts::DevicePresence::unknown;
-    android.agent_ids = {"agent-mobile"};
-    data.devices = {workstation, android};
-
-    Agent lead{"agent-lead", "team-preview", "主 Agent", AgentRole::lead};
-    lead.device_id = workstation.id;
-    lead.status = AgentStatus::working;
-    lead.capabilities = {"任务拆解", "协调", "验收"};
-
-    Agent desktop{"agent-desktop", "team-preview", "桌面成员", AgentRole::member};
-    desktop.parent_agent_id = lead.id;
-    desktop.device_id = workstation.id;
-    desktop.status = AgentStatus::working;
-    desktop.capabilities = {"代码实现", "Windows"};
-
-    Agent mobile{"agent-mobile", "team-preview", "移动成员", AgentRole::member};
-    mobile.parent_agent_id = lead.id;
-    mobile.device_id = android.id;
-    mobile.status = AgentStatus::offline;
-    mobile.capabilities = {"Android", "验证"};
-
-    data.agents = {lead, desktop, mobile};
-
-    Task client_task;
-    client_task.id = "task-client-preview";
-    client_task.team_id = "team-preview";
-    client_task.title = "完善原生客户端团队视图";
-    client_task.brief = "展示成员层级、设备归属和任务进度。";
-    client_task.lifecycle = TaskLifecycle::working;
-    client_task.created_by_agent_id = lead.id;
-    client_task.assigned_agent_id = desktop.id;
-    client_task.assigned_device_id = workstation.id;
-
-    Task pairing_task;
-    pairing_task.id = "task-device-pairing";
-    pairing_task.team_id = "team-preview";
-    pairing_task.title = "接入 Android 设备配对";
-    pairing_task.brief = "配对协议与产品认证接线待实现。";
-    pairing_task.lifecycle = TaskLifecycle::open;
-    pairing_task.created_by_agent_id = lead.id;
-    pairing_task.assigned_agent_id = mobile.id;
-    pairing_task.assigned_device_id = android.id;
-
-    data.tasks = {client_task, pairing_task};
-    return data;
-}
-
-QString status_text(AgentStatus status) {
-    switch (status) {
-    case AgentStatus::idle: return "空闲";
-    case AgentStatus::working: return "工作中";
-    case AgentStatus::waiting: return "等待回复";
-    case AgentStatus::blocked: return "遇到问题";
-    case AgentStatus::offline: return "离线";
-    case AgentStatus::unknown: return "未知";
-    }
-    return "未知";
-}
-
-QString lifecycle_text(TaskLifecycle lifecycle) {
-    switch (lifecycle) {
-    case TaskLifecycle::open: return "待处理";
-    case TaskLifecycle::claimed: return "已接手";
-    case TaskLifecycle::working: return "进行中";
-    case TaskLifecycle::blocked: return "受阻";
-    case TaskLifecycle::done: return "已完成";
-    case TaskLifecycle::canceled: return "已取消";
-    }
+QString team_status_text(const QString& status) {
+    if (status == "online") return "在线";
+    if (status == "idle") return "空闲";
+    if (status == "working") return "工作中";
+    if (status == "waiting") return "等待回复";
+    if (status == "blocked") return "遇到问题";
+    if (status == "offline") return "离线";
     return "未知";
 }
 
@@ -151,34 +67,79 @@ QString lifecycle_text(const QString& lifecycle) {
     return QString("未知状态（%1）").arg(lifecycle);
 }
 
-QString role_text(AgentRole role) {
-    switch (role) {
-    case AgentRole::lead: return "主 Agent";
-    case AgentRole::member: return "固定成员";
-    case AgentRole::subagent: return "临时子 Agent";
-    }
+QString team_role_text(const QString& role) {
+    if (role == "lead") return "主 Agent";
+    if (role == "member") return "固定成员";
+    if (role == "subagent") return "临时子 Agent";
     return "成员";
 }
 
-QString device_name(const PreviewData& data, const std::optional<std::string>& device_id) {
-    if (!device_id) return "未分配设备";
-    for (const auto& device : data.devices) {
-        if (device.id == *device_id) return QString::fromStdString(device.display_name);
-    }
-    return "未知设备";
+QString local_device_platform() {
+#ifdef Q_OS_ANDROID
+    return "android";
+#else
+    return "windows";
+#endif
 }
 
-QString assigned_agent_name(const PreviewData& data, const std::optional<std::string>& agent_id) {
-    if (!agent_id) return "未分派";
-    for (const auto& agent : data.agents) {
-        if (agent.id == *agent_id) return QString::fromStdString(agent.display_name);
+QString device_platform_label(const QString& platform) {
+    if (platform == "android") return "Android";
+    if (platform == "windows") return "Windows";
+    return platform;
+}
+
+QUrl device_service_url(const QString& address) {
+    auto url = QUrl(address.trimmed());
+    const auto host = url.host();
+    const auto scheme = url.scheme();
+    if (!url.isValid() || host.isEmpty() || !url.userInfo().isEmpty()
+        || (scheme != "https" && scheme != "http")) return {};
+    if (scheme == "http" && host != "localhost" && host != "127.0.0.1" && host != "::1") {
+        return {};
     }
-    return "未知成员";
+    url.setPath(QString());
+    url.setQuery(QString());
+    url.setFragment(QString());
+    return url;
+}
+
+QNetworkRequest device_request(QUrl service, const QString& path, const QByteArray& token = {}) {
+    service.setPath(path);
+    QNetworkRequest request(service);
+    request.setTransferTimeout(10000);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
+    request.setRawHeader("Accept", "application/json");
+    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    if (!token.isEmpty()) request.setRawHeader("x-team-device-token", token);
+    return request;
+}
+
+struct DeviceReply {
+    QJsonObject body;
+    QString error;
+};
+
+DeviceReply read_device_reply(QNetworkReply* reply) {
+    const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+    const auto document = QJsonDocument::fromJson(reply->readAll());
+    const auto response = document.object();
+    const bool success = reply->error() == QNetworkReply::NoError && status >= 200 && status < 300;
+    QString error;
+    if (!success) {
+        error = response.value("error").toObject().value("message").toString();
+        if (error.isEmpty()) {
+            error = status > 0 ? QString("HTTP %1").arg(status) : reply->errorString();
+        }
+    } else if (!document.isObject() || response.value("ok") == QJsonValue(false)) {
+        error = "服务返回无效数据。";
+    }
+    reply->deleteLater();
+    return {response, error};
 }
 
 class TeamClientWindow final : public QMainWindow {
 public:
-    TeamClientWindow() : data_(make_preview_data()), network_(new QNetworkAccessManager(this)) {
+    TeamClientWindow() : network_(new QNetworkAccessManager(this)) {
         setWindowTitle("Agents-PC Team");
         resize(1120, 780);
 
@@ -219,8 +180,10 @@ public:
             "客服",
             "客服入口已就位",
             "团队服务连接后，需求沟通、进度和待你决定的事项会显示在这里。"));
+        // The team page shares the network endpoint with the tasks page.
+        auto* tasks_page = make_tasks_page();
         pages_->addWidget(make_team_page());
-        pages_->addWidget(make_tasks_page());
+        pages_->addWidget(tasks_page);
         pages_->addWidget(make_sessions_page());
 
         auto* page_container = new QWidget(root);
@@ -244,13 +207,12 @@ public:
 
         setStyleSheet(R"(
             QMainWindow, QWidget { background: #f4f5f7; color: #18212f; }
-            QFrame#navigation, QFrame#page, QFrame#agentCard, QFrame#taskCard {
+            QFrame#navigation, QFrame#page, QFrame#taskCard {
                 background: #ffffff;
                 border: 1px solid #e4e7ec;
                 border-radius: 12px;
             }
             QLabel#muted { color: #687386; }
-            QLabel#sampleBadge { color: #825b12; background: #fff4d6; padding: 5px 8px; border-radius: 7px; }
             QLabel#pageTitle { font-size: 22px; font-weight: 600; }
             QLabel#cardTitle { font-size: 15px; font-weight: 600; }
             QPushButton#navButton { text-align: left; padding: 12px 14px; border: 0; border-radius: 8px; background: transparent; }
@@ -263,6 +225,20 @@ public:
         task_actor_input_->setText(settings.value("coordination/taskActor").toString());
         session_account_input_->setText(settings.value("sessionIndex/accountId").toString());
         session_device_input_->setText(settings.value("sessionIndex/deviceId").toString());
+        connect(session_token_input_, &QLineEdit::textChanged, this, [this](const QString& token) {
+            credential_endpoint_ = token.trimmed().isEmpty() ? QUrl{} : device_service_url(endpoint_input_->text());
+            clear_team_roster();
+            team_state_->setText(token.trimmed().isEmpty()
+                ? "配对此设备，或在“会话”页输入已有设备凭证。" : "设备凭证已更新，等待刷新团队名册。");
+        });
+        connect(endpoint_input_, &QLineEdit::textChanged, this, [this] {
+            clear_team_roster();
+            team_state_->setText("更新服务地址后请刷新名册，或为新服务配对设备。");
+        });
+        auto* team_timer = new QTimer(this);
+        team_timer->setInterval(20000);
+        connect(team_timer, &QTimer::timeout, this, [this] { refresh_team_roster(false); });
+        team_timer->start();
         set_task_state("填写协调服务地址后刷新任务。服务密钥只保留在当前进程内，创建和认领需要写权限。", false);
     }
 
@@ -286,6 +262,7 @@ private:
             session_account_input_->setMinimumHeight(compact ? 42 : 0);
             session_device_input_->setMinimumHeight(compact ? 42 : 0);
         }
+        team_connection_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         for (int index = 0; index < pages_->count(); ++index) {
             if (auto* page_layout = qobject_cast<QBoxLayout*>(pages_->widget(index)->layout())) {
                 page_layout->setContentsMargins(compact ? 14 : 28, compact ? 14 : 28,
@@ -302,6 +279,7 @@ private:
         for (std::size_t i = 0; i < navigation_buttons_.size(); ++i) {
             navigation_buttons_[i]->setChecked(static_cast<int>(i) == index);
         }
+        if (index == 1) refresh_team_roster(true);
         if (index == 2) load_tasks();
         if (index == 3) load_local_sessions();
     }
@@ -347,59 +325,253 @@ private:
     }
 
     QWidget* make_team_page() {
-        auto* page = make_page("团队", "", "");
-        auto* layout = qobject_cast<QVBoxLayout*>(page->layout());
-        auto* heading = qobject_cast<QLabel*>(layout->itemAt(2)->widget());
-        auto* detail = qobject_cast<QLabel*>(layout->itemAt(3)->widget());
-        heading->setText("固定成员与设备归属");
-        detail->setText("团队服务连接前显示本机预览数据，不代表真实在线状态。");
+        auto* page = new QFrame(this);
+        page->setObjectName("page");
+        auto* layout = new QVBoxLayout(page);
+        layout->setContentsMargins(28, 28, 28, 28);
+        layout->setSpacing(12);
 
-        auto* badge = new QLabel("本机预览", page);
-        badge->setObjectName("sampleBadge");
-        badge->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
-        layout->insertWidget(4, badge, 0, Qt::AlignLeft);
+        auto* title = new QLabel("团队", page);
+        title->setObjectName("pageTitle");
+        layout->addWidget(title);
 
-        auto* cards = new QVBoxLayout();
-        cards->setSpacing(10);
-        for (const auto& agent : data_.agents) {
-            cards->addWidget(make_agent_card(agent));
-        }
-        layout->insertLayout(5, cards);
+        team_connection_row_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        team_endpoint_input_ = new QLineEdit(page);
+        team_endpoint_input_->setPlaceholderText("协调服务地址");
+        team_endpoint_input_->setMinimumHeight(36);
+        team_connection_row_->addWidget(team_endpoint_input_, 1);
+        connect(team_endpoint_input_, &QLineEdit::textChanged, endpoint_input_, &QLineEdit::setText);
+        connect(endpoint_input_, &QLineEdit::textChanged, team_endpoint_input_, &QLineEdit::setText);
+        connect(team_endpoint_input_, &QLineEdit::returnPressed, this, [this] { refresh_team_roster(true); });
+
+        auto* pair = new QPushButton("配对此设备…", page);
+        pair->setMinimumHeight(36);
+        connect(pair, &QPushButton::clicked, this, [this] { pair_device(); });
+        team_connection_row_->addWidget(pair);
+        auto* refresh = new QPushButton("刷新团队", page);
+        refresh->setMinimumHeight(36);
+        connect(refresh, &QPushButton::clicked, this, [this] { refresh_team_roster(true); });
+        team_connection_row_->addWidget(refresh);
+        layout->addLayout(team_connection_row_);
+
+        team_state_ = new QLabel("配对此设备，或在“会话”页输入已有设备凭证。", page);
+        team_state_->setObjectName("muted");
+        team_state_->setWordWrap(true);
+        team_state_->setTextFormat(Qt::PlainText);
+        layout->addWidget(team_state_);
+
+        team_roster_ = new QTreeWidget(page);
+        team_roster_->setColumnCount(1);
+        team_roster_->setHeaderHidden(true);
+        team_roster_->setRootIsDecorated(true);
+        team_roster_->setItemsExpandable(true);
+        team_roster_->setIndentation(14);
+        team_roster_->setTextElideMode(Qt::ElideRight);
+        team_roster_->hide();
+        layout->addWidget(team_roster_, 1);
+
+        team_detail_ = new QLabel(page);
+        team_detail_->setWordWrap(true);
+        team_detail_->setTextFormat(Qt::PlainText);
+        team_detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        connect(team_roster_, &QTreeWidget::currentItemChanged, this,
+                [this](QTreeWidgetItem* item) {
+            team_detail_->setText(item ? item->data(0, Qt::UserRole + 1).toString() : QString{});
+        });
+        layout->addWidget(team_detail_);
         return page;
     }
 
-    QWidget* make_agent_card(const Agent& agent) {
-        auto* card = new QFrame(this);
-        card->setObjectName("agentCard");
-        auto* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(16, 12, 16, 12);
-        layout->setSpacing(5);
+    void clear_team_roster() {
+        team_roster_->clear();
+        team_roster_->hide();
+        team_detail_->clear();
+    }
 
-        auto* title = new QLabel(QString::fromStdString(agent.display_name), card);
-        title->setObjectName("cardTitle");
-        const auto parent_name = agent.parent_agent_id
-            ? assigned_agent_name(data_, agent.parent_agent_id)
-            : QString("团队入口");
-        auto* relation = new QLabel(
-            QString("%1 · 归属：%2").arg(role_text(agent.role), parent_name), card);
-        relation->setObjectName("muted");
-        auto* device = new QLabel(
-            QString("设备：%1 · 状态：%2")
-                .arg(device_name(data_, agent.device_id), status_text(agent.status)), card);
-        device->setObjectName("muted");
-        auto* current_task = new QLabel(
-            QString("当前任务：%1").arg(assigned_task_title(data_, agent.id)), card);
-        current_task->setObjectName("muted");
-        auto* capabilities = new QLabel(
-            QString("专长：%1").arg(QString::fromStdString(join_capabilities(agent.capabilities))), card);
-        capabilities->setObjectName("muted");
+    void pair_device() {
+        if (pairing_in_progress_) return;
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        if (endpoint.isEmpty()) {
+            team_state_->setText("请输入有效的协调服务地址。远程设备需要 HTTPS。");
+            return;
+        }
 
-        layout->addWidget(title);
-        layout->addWidget(relation);
-        layout->addWidget(device);
-        layout->addWidget(current_task);
-        layout->addWidget(capabilities);
-        return card;
+        QDialog dialog(this);
+        dialog.setWindowTitle("设备配对");
+        QFormLayout form(&dialog);
+        QLineEdit name(device_platform_label(local_device_platform()) + " 设备", &dialog);
+        name.setMaxLength(120);
+        QLineEdit code(&dialog);
+        code.setEchoMode(QLineEdit::Password);
+        code.setPlaceholderText("由服务拥有者生成");
+        QPushButton submit("配对", &dialog);
+        QPushButton cancel("取消", &dialog);
+        submit.setEnabled(false);
+        submit.setDefault(true);
+        form.addRow("设备名称", &name);
+        form.addRow("一次性配对码", &code);
+        form.addRow(&cancel, &submit);
+        const auto validate = [&] {
+            submit.setEnabled(!name.text().trimmed().isEmpty() && !code.text().trimmed().isEmpty());
+        };
+        connect(&name, &QLineEdit::textChanged, &dialog, validate);
+        connect(&code, &QLineEdit::textChanged, &dialog, validate);
+        connect(&submit, &QPushButton::clicked, &dialog, &QDialog::accept);
+        connect(&cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+        code.setFocus();
+        if (dialog.exec() != QDialog::Accepted) return;
+
+        const QJsonObject body{
+            {"name", name.text().trimmed()}, {"code", code.text().trimmed()},
+            {"platform", local_device_platform()},
+        };
+        pairing_in_progress_ = true;
+        team_endpoint_input_->setReadOnly(true);
+        endpoint_input_->setReadOnly(true);
+        clear_team_roster();
+        team_state_->setText("正在配对此设备…");
+        auto* reply = network_->post(device_request(endpoint, "/devices/pair"),
+                                     QJsonDocument(body).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, endpoint] {
+            pairing_in_progress_ = false;
+            team_endpoint_input_->setReadOnly(false);
+            endpoint_input_->setReadOnly(false);
+            const auto result = read_device_reply(reply);
+            const auto account_id = result.body.value("account_id").toString();
+            const auto device_id = result.body.value("device_id").toString();
+            const auto token = result.body.value("token").toString();
+            if (!result.error.isEmpty() || account_id.isEmpty() || device_id.isEmpty() || token.isEmpty()) {
+                team_state_->setText("配对失败：" + (result.error.isEmpty()
+                    ? QString("服务未返回完整的设备凭证。") : result.error));
+                return;
+            }
+            session_account_input_->setText(account_id);
+            session_device_input_->setText(device_id);
+            session_token_input_->setText(token);
+            credential_endpoint_ = endpoint;
+            QSettings settings;
+            settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
+            settings.setValue("sessionIndex/accountId", account_id);
+            settings.setValue("sessionIndex/deviceId", device_id);
+            team_state_->setText("设备已配对。设备凭证保留在当前进程内。");
+            refresh_team_roster(true);
+        });
+    }
+
+    void refresh_team_roster(bool requested) {
+        if (roster_request_in_progress_ || pairing_in_progress_) return;
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        const auto token = session_token_input_->text().trimmed().toUtf8();
+        if (endpoint.isEmpty() || token.isEmpty() || endpoint != credential_endpoint_) {
+            if (requested) {
+                clear_team_roster();
+                team_state_->setText("输入协调服务地址后配对此设备，或在“会话”页输入该服务的设备凭证。");
+            }
+            return;
+        }
+
+        const auto still_current = [this, endpoint, token] {
+            return !pairing_in_progress_ && endpoint == device_service_url(endpoint_input_->text())
+                && token == session_token_input_->text().trimmed().toUtf8();
+        };
+        roster_request_in_progress_ = true;
+        if (requested) team_state_->setText("正在刷新团队名册…");
+        auto* heartbeat = network_->post(device_request(endpoint, "/devices/heartbeat", token), QByteArray("{}"));
+        connect(heartbeat, &QNetworkReply::finished, this, [this, heartbeat, endpoint, token, still_current] {
+            const auto heart_result = read_device_reply(heartbeat);
+            if (!still_current()) {
+                roster_request_in_progress_ = false;
+                return;
+            }
+            if (!heart_result.error.isEmpty()) {
+                roster_request_in_progress_ = false;
+                clear_team_roster();
+                team_state_->setText("设备连接失败：" + heart_result.error);
+                return;
+            }
+            auto* reply = network_->get(device_request(endpoint, "/team/roster", token));
+            connect(reply, &QNetworkReply::finished, this, [this, reply, still_current] {
+                roster_request_in_progress_ = false;
+                const auto result = read_device_reply(reply);
+                if (!still_current()) return;
+                if (!result.error.isEmpty()) {
+                    clear_team_roster();
+                    team_state_->setText("名册读取失败：" + result.error);
+                    return;
+                }
+                const auto devices = result.body.value("devices");
+                const auto agents = result.body.value("agents");
+                if (!devices.isArray() || !agents.isArray()) {
+                    clear_team_roster();
+                    team_state_->setText("服务未返回有效的设备和成员名册。");
+                    return;
+                }
+                render_team_roster(devices.toArray(), agents.toArray());
+            });
+        });
+    }
+
+    void render_team_roster(const QJsonArray& devices, const QJsonArray& agents) {
+        const auto previous = team_roster_->currentItem()
+            ? team_roster_->currentItem()->data(0, Qt::UserRole).toString() : QString{};
+        clear_team_roster();
+        auto* agent_group = new QTreeWidgetItem(team_roster_, QStringList{"成员"});
+        auto* device_group = new QTreeWidgetItem(team_roster_, QStringList{"设备"});
+        QHash<QString, QString> device_names;
+        QTreeWidgetItem* selected = nullptr;
+        for (const auto& entry : devices) {
+            const auto device = entry.toObject();
+            const auto id = device.value("device_id").toString();
+            if (id.isEmpty() || device_names.contains(id)) continue;
+            const auto name = device.value("name").toString(id);
+            device_names.insert(id, name);
+            const auto presence = team_status_text(device.value("presence").toString());
+            const auto platform = device_platform_label(device.value("platform").toString());
+            auto* item = new QTreeWidgetItem(device_group, QStringList{
+                QString("%1 · %2 · %3").arg(name, platform, presence)});
+            const auto last_seen = device.value("last_seen_at").toInteger();
+            item->setData(0, Qt::UserRole + 1, QString("设备 ID：%1\n最后在线：%2").arg(id,
+                last_seen > 0 ? QDateTime::fromMSecsSinceEpoch(last_seen).toLocalTime()
+                    .toString("yyyy-MM-dd HH:mm:ss") : QString("暂无在线记录")));
+            item->setData(0, Qt::UserRole, "device:" + id);
+            if (item->data(0, Qt::UserRole).toString() == previous) selected = item;
+        }
+
+        QHash<QString, QTreeWidgetItem*> agent_items;
+        for (const auto& entry : agents) {
+            const auto agent = entry.toObject();
+            const auto id = agent.value("agent_id").toString();
+            if (id.isEmpty() || agent_items.contains(id)) continue;
+            const auto name = agent.value("name").toString(id);
+            const auto role = team_role_text(agent.value("role").toString());
+            const auto status = team_status_text(agent.value("status").toString());
+            const auto device_id = agent.value("device_id").toString();
+            const auto device = device_id.isEmpty() ? QString("未分配设备") : device_names.value(device_id, device_id);
+            const auto task = agent.value("current_task_id").toString("无当前任务");
+            auto* item = new QTreeWidgetItem(agent_group, QStringList{
+                QString("%1 · %2 · %3 · %4 · %5").arg(name, role, device, status, task)});
+            item->setData(0, Qt::UserRole + 1, QString("成员 ID：%1\n设备：%2\n当前任务：%3").arg(id, device, task));
+            item->setData(0, Qt::UserRole, "agent:" + id);
+            if (item->data(0, Qt::UserRole).toString() == previous) selected = item;
+            agent_items.insert(id, item);
+        }
+        for (const auto& entry : agents) {
+            const auto agent = entry.toObject();
+            auto* item = agent_items.value(agent.value("agent_id").toString());
+            auto* parent = agent_items.value(agent.value("parent_agent_id").toString());
+            if (!item || !parent || item->parent() != agent_group) continue;
+            auto* ancestor = parent;
+            while (ancestor && ancestor != item) ancestor = ancestor->parent();
+            if (ancestor == item) continue;
+            agent_group->removeChild(item);
+            parent->addChild(item);
+        }
+        team_roster_->expandAll();
+        const bool empty = device_names.isEmpty() && agent_items.isEmpty();
+        team_roster_->setVisible(!empty);
+        if (selected) team_roster_->setCurrentItem(selected);
+        team_state_->setText(empty ? QString("当前账号还没有设备或成员。")
+            : QString("%1 台设备 · %2 名成员").arg(device_names.size()).arg(agent_items.size()));
     }
 
     QWidget* make_tasks_page() {
@@ -1022,10 +1194,19 @@ private:
         identity_row_->addWidget(session_account_input_);
         identity_row_->addWidget(session_device_input_);
         session_token_input_ = new QLineEdit(page);
-        session_token_input_->setPlaceholderText("此设备的 session-index 凭证");
+        session_token_input_->setPlaceholderText("此设备的凭证");
         session_token_input_->setEchoMode(QLineEdit::Password);
+        auto* show_token = new QPushButton("显示凭证", page);
+        show_token->setCheckable(true);
+        connect(show_token, &QPushButton::toggled, this, [this, show_token](bool visible) {
+            session_token_input_->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
+            show_token->setText(visible ? "隐藏凭证" : "显示凭证");
+        });
+        auto* credential_row = new QHBoxLayout();
+        credential_row->addWidget(session_token_input_, 1);
+        credential_row->addWidget(show_token);
         auto* identity_detail = new QLabel(
-            "会话索引只同步来源、会话标识、修订、大小和更新时间。协调服务凭证由设备配置提供。", page);
+            "可在“团队”页配对设备或在此输入已有凭证。凭证只保留在当前进程内。", page);
         identity_detail->setObjectName("muted");
         identity_detail->setWordWrap(true);
         session_sync_button_ = new QPushButton("扫描并同步索引", page);
@@ -1048,7 +1229,7 @@ private:
         layout->addWidget(detail);
         layout->addWidget(identity_heading);
         layout->addLayout(identity_row_);
-        layout->addWidget(session_token_input_);
+        layout->addLayout(credential_row);
         layout->addWidget(identity_detail);
         layout->addWidget(session_sync_button_, 0, Qt::AlignLeft);
         session_pull_button_ = new QPushButton("更新跨设备索引", page);
@@ -1115,19 +1296,17 @@ private:
         const auto account_id = session_account_input_->text().trimmed();
         const auto device_id = session_device_input_->text().trimmed();
         const auto token = session_token_input_->text().trimmed();
-        QUrl endpoint(endpoint_input_->text().trimmed());
-        if (!endpoint.isValid() || endpoint.host().isEmpty()
-            || (endpoint.scheme() != "http" && endpoint.scheme() != "https")) {
-            set_session_sync_state("请先填写有效的协调服务地址。", true);
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        if (endpoint.isEmpty()) {
+            set_session_sync_state("请填写有效的协调服务地址。远程同步需要 HTTPS。", true);
             return;
         }
         if (account_id.isEmpty() || device_id.isEmpty() || token.isEmpty()) {
             set_session_sync_state("请填写账号标识、设备标识和此设备的 session-index 凭证。", true);
             return;
         }
-        if (endpoint.scheme() != "https" && endpoint.host() != "127.0.0.1"
-            && endpoint.host() != "localhost" && endpoint.host() != "::1") {
-            set_session_sync_state("远程同步需要 HTTPS 服务地址。", true);
+        if (endpoint != credential_endpoint_) {
+            set_session_sync_state("服务地址已更改。请重新输入该服务的设备凭证。", true);
             return;
         }
 
@@ -1204,20 +1383,18 @@ private:
             session_device_input_->text().trimmed(),
         };
         const auto endpoint_text = endpoint_input_->text().trimmed();
-        QUrl endpoint(endpoint_text);
-        if (!endpoint.isValid() || endpoint.host().isEmpty()
-            || (endpoint.scheme() != "http" && endpoint.scheme() != "https")) {
-            set_session_sync_state("请先在“任务”页面填写有效的协调服务地址。", true);
+        const auto endpoint = device_service_url(endpoint_text);
+        if (endpoint.isEmpty()) {
+            set_session_sync_state("请填写有效的协调服务地址。远程同步需要 HTTPS。", true);
             return;
         }
-        if (identity.account_id.isEmpty() || identity.device_id.isEmpty()
-            || session_token_input_->text().trimmed().isEmpty()) {
+        const auto token = session_token_input_->text().trimmed().toUtf8();
+        if (identity.account_id.isEmpty() || identity.device_id.isEmpty() || token.isEmpty()) {
             set_session_sync_state("请填写账号标识、设备标识和此设备的 session-index 凭证。", true);
             return;
         }
-        if (endpoint.scheme() != "https" && endpoint.host() != "127.0.0.1"
-            && endpoint.host() != "localhost" && endpoint.host() != "::1") {
-            set_session_sync_state("远程同步需要 HTTPS 服务地址。", true);
+        if (endpoint != credential_endpoint_) {
+            set_session_sync_state("服务地址已更改。请重新输入该服务的设备凭证。", true);
             return;
         }
 
@@ -1231,7 +1408,7 @@ private:
 
         auto* watcher = new QFutureWatcher<LocalSessionReadResult>(this);
         connect(watcher, &QFutureWatcher<LocalSessionReadResult>::finished, this,
-                [this, watcher, identity, endpoint] {
+                [this, watcher, identity, endpoint, token] {
                     const auto scan = watcher->result();
                     watcher->deleteLater();
                     if (!scan.warnings.isEmpty()) {
@@ -1261,21 +1438,12 @@ private:
                             return;
                         }
                         session_sync_button_->setEnabled(false);
-                        pull_session_index_page(
-                            endpoint, identity.account_id,
-                            session_token_input_->text().trimmed().toUtf8(), cached.cursor);
+                        pull_session_index_page(endpoint, identity.account_id, token, cached.cursor);
                         return;
                     }
 
-                    auto sync_endpoint = endpoint;
-                    sync_endpoint.setPath("/session-index/sync");
-                    sync_endpoint.setQuery(QUrlQuery());
-                    QNetworkRequest request(sync_endpoint);
+                    auto request = device_request(endpoint, "/session-index/sync", token);
                     request.setTransferTimeout(15000);
-                    request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-                    request.setRawHeader("Accept", "application/json");
-                    request.setRawHeader(
-                        "x-team-device-token", session_token_input_->text().trimmed().toUtf8());
                     set_session_sync_state(
                         QString("正在同步 %1 条索引记录…")
                             .arg(QString::number(pending.batch->sessions.size())), false);
@@ -1283,7 +1451,7 @@ private:
                         request, QJsonDocument(pending.batch->to_json()).toJson(QJsonDocument::Compact));
                     active_session_sync_request_ = reply;
                     connect(reply, &QNetworkReply::finished, this,
-                            [this, reply, identity, endpoint, batch = *pending.batch] {
+                            [this, reply, identity, endpoint, token, batch = *pending.batch] {
                         if (active_session_sync_request_ != reply) {
                             reply->deleteLater();
                             return;
@@ -1329,9 +1497,7 @@ private:
                             session_pull_button_->setEnabled(true);
                             return;
                         }
-                        pull_session_index_page(
-                            endpoint, identity.account_id,
-                            session_token_input_->text().trimmed().toUtf8(), cached.cursor);
+                        pull_session_index_page(endpoint, identity.account_id, token, cached.cursor);
                     });
                 });
         watcher->setFuture(QtConcurrent::run([] { return read_local_sessions(); }));
@@ -1349,6 +1515,7 @@ private:
         endpoint.setQuery(query);
         QNetworkRequest request(endpoint);
         request.setTransferTimeout(15000);
+        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
         request.setRawHeader("Accept", "application/json");
         request.setRawHeader("x-team-device-token", token);
         set_session_sync_state(
@@ -1427,49 +1594,6 @@ private:
         });
     }
 
-    QWidget* make_task_card(const Task& task) {
-        auto* card = new QFrame(this);
-        card->setObjectName("taskCard");
-        auto* layout = new QVBoxLayout(card);
-        layout->setContentsMargins(16, 12, 16, 12);
-        layout->setSpacing(5);
-
-        auto* title = new QLabel(QString::fromStdString(task.title), card);
-        title->setObjectName("cardTitle");
-        auto* brief = new QLabel(QString::fromStdString(task.brief), card);
-        brief->setWordWrap(true);
-        auto* owner = new QLabel(
-            QString("负责人：%1 · 设备：%2 · %3")
-                .arg(assigned_agent_name(data_, task.assigned_agent_id),
-                     device_name(data_, task.assigned_device_id),
-                     lifecycle_text(task.lifecycle)), card);
-        owner->setObjectName("muted");
-
-        layout->addWidget(title);
-        layout->addWidget(brief);
-        layout->addWidget(owner);
-        return card;
-    }
-
-    static std::string join_capabilities(const std::vector<std::string>& capabilities) {
-        std::string joined;
-        for (const auto& capability : capabilities) {
-            if (!joined.empty()) joined += "、";
-            joined += capability;
-        }
-        return joined;
-    }
-
-    static QString assigned_task_title(const PreviewData& data, const std::string& agent_id) {
-        for (const auto& task : data.tasks) {
-            if (task.assigned_agent_id && *task.assigned_agent_id == agent_id) {
-                return QString::fromStdString(task.title);
-            }
-        }
-        return "无当前任务";
-    }
-
-    PreviewData data_;
     QNetworkAccessManager* network_{};
     QPointer<QNetworkReply> active_task_write_request_{};
     QNetworkReply* active_task_request_{};
@@ -1478,6 +1602,14 @@ private:
     QLineEdit* endpoint_input_{};
     QLineEdit* token_input_{};
     QLineEdit* task_actor_input_{};
+    QLineEdit* team_endpoint_input_{};
+    QLabel* team_state_{};
+    QTreeWidget* team_roster_{};
+    QLabel* team_detail_{};
+    QBoxLayout* team_connection_row_{};
+    QUrl credential_endpoint_;
+    bool pairing_in_progress_{};
+    bool roster_request_in_progress_{};
     QLabel* task_state_{};
     QVBoxLayout* task_cards_layout_{};
     QLabel* service_status_{};
