@@ -36,6 +36,10 @@ Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
 
 The adapter follows the Sakura v4 client in the dsh-Go fork, branch `codex/sakura-frp-relay`, commit `9d4a3379fa1aac9875b070ac6a5143d9f081dc87`. Local tests cover the API request shapes and coordination probe. Live verification requires a Sakura tunnel pointing to an Agents-PC Team deployment.
 
+## Revoke a paired device
+
+In the Qt client, open **团队**, select the device under **设备**, and choose **撤销设备配对…**. Confirm the device name and enter the owner token when prompted. The coordination service removes the device from the roster and rejects its old token. Revoking the device running the client also clears its local pairing. To reconnect a revoked device, generate a new pairing code. The service gives the device a new device ID when it pairs again.
+
 ## Back up and restore the coordination service
 
 Stop the coordination service cleanly before copying its state. The service stores tasks and customer requests, paired devices and agent identities, and session indexes in three SQLite databases under `AGENTS_PC_TEAM_DATA_DIR/coordination`. Copy the entire data directory while the service is stopped so the databases and local audit records describe the same point in time. The default data directory on Windows is `%LOCALAPPDATA%\Agents-PC-Team`. On Linux it is `$XDG_STATE_HOME/agents-pc-team`, or `~/.local/state/agents-pc-team` if `XDG_STATE_HOME` is unset.
