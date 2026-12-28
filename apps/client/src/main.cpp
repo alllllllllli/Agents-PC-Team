@@ -397,6 +397,10 @@ private:
         refresh->setMinimumHeight(36);
         connect(refresh, &QPushButton::clicked, this, [this] { refresh_team_roster(true); });
         team_connection_row_->addWidget(refresh);
+        auto* issue_code = new QPushButton("生成配对码…", page);
+        issue_code->setMinimumHeight(36);
+        connect(issue_code, &QPushButton::clicked, this, [this, issue_code] { issue_pairing_code(issue_code); });
+        team_connection_row_->addWidget(issue_code);
         layout->addLayout(team_connection_row_);
 
         team_state_ = new QLabel("配对此设备，或在“会话”页输入已有设备凭证。", page);
@@ -431,6 +435,67 @@ private:
         team_roster_->clear();
         team_roster_->hide();
         team_detail_->clear();
+    }
+
+    void issue_pairing_code(QPushButton* button) {
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        if (endpoint.isEmpty()) {
+            team_state_->setText("请输入有效的协调服务地址。远程设备需要 HTTPS。");
+            return;
+        }
+
+        const auto active_owner_token = token_input_->text().trimmed().toUtf8();
+        const auto owner_endpoint = owner_credential_endpoint_;
+        auto token = endpoint == owner_endpoint ? active_owner_token : QByteArray{};
+        const auto connection_matches = [this, endpoint, owner_endpoint, active_owner_token] {
+            return endpoint == device_service_url(endpoint_input_->text())
+                && owner_endpoint == owner_credential_endpoint_
+                && active_owner_token == token_input_->text().trimmed().toUtf8();
+        };
+        if (token.isEmpty()) {
+            bool accepted = false;
+            token = QInputDialog::getText(this, "生成配对码", "拥有者服务密钥", QLineEdit::Password,
+                                          {}, &accepted).trimmed().toUtf8();
+            if (!accepted) return;
+            if (token.isEmpty()) {
+                team_state_->setText("生成配对码需要拥有者服务密钥。");
+                return;
+            }
+        }
+        if (!connection_matches()) return;
+
+        button->setEnabled(false);
+        team_state_->setText("正在生成配对码…");
+        auto* reply = network_->post(task_request(endpoint, "/devices/pair-code", token), QByteArray("{}"));
+        connect(reply, &QNetworkReply::finished, this, [this, button, reply, connection_matches] {
+            button->setEnabled(true);
+            const auto result = read_device_reply(reply);
+            if (!connection_matches()) return;
+            const auto code = result.body.value("code").toString();
+            const auto expires = QDateTime::fromMSecsSinceEpoch(result.body.value("expires_at").toInteger());
+            if (!result.error.isEmpty() || code.isEmpty() || expires <= QDateTime::currentDateTime()) {
+                team_state_->setText("生成配对码失败：" + (result.error.isEmpty()
+                    ? QString("服务未返回有效配对码。") : result.error));
+                return;
+            }
+
+            team_state_->setText("配对码已生成，可在另一台设备上使用。");
+            QDialog dialog(this);
+            dialog.setWindowTitle("一次性配对码");
+            QFormLayout form(&dialog);
+            QLineEdit value(code, &dialog);
+            value.setAccessibleName("配对码");
+            value.setReadOnly(true);
+            QLabel expiration(expires.toString("yyyy-MM-dd HH:mm:ss"), &dialog);
+            QPushButton close("关闭", &dialog);
+            form.addRow("配对码", &value);
+            form.addRow("有效期至", &expiration);
+            form.addRow(&close);
+            connect(&close, &QPushButton::clicked, &dialog, &QDialog::accept);
+            value.selectAll();
+            value.setFocus();
+            dialog.exec();
+        });
     }
 
     void pair_device() {
