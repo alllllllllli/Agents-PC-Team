@@ -5,7 +5,7 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { createCustomerIntakeRoutes } from '../src/customer_intake.js';
-import { createProductTaskRoutes } from '../src/product_task_workflow.js';
+import { createProductTaskWorkflow } from '../src/product_task_workflow.js';
 import { Board } from '../src/store.js';
 import { TeamRegistry } from '../src/team_registry.js';
 
@@ -20,10 +20,8 @@ test('customer requests survive restart and show only the explicitly relayed acc
   function open() {
     board = new Board(path.join(dataDirectory, 'board.sqlite'));
     directory = new TeamRegistry(path.join(dataDirectory, 'registry.sqlite'), { accountId });
-    routes = {
-      ...createProductTaskRoutes({ board, directory }),
-      ...createCustomerIntakeRoutes({ board, directory }),
-    };
+    const workflow = createProductTaskWorkflow({ board, directory });
+    routes = { ...workflow.routes, ...createCustomerIntakeRoutes({ board, directory, assignTask: workflow.assign }) };
   }
 
   function close() {

@@ -2,7 +2,7 @@ import { assertNonEmptyString, TeamError } from './domain.js';
 
 const PAGE_SIZE = 30;
 
-export function createCustomerIntakeRoutes({ board, directory }) {
+export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   const { accountId } = directory;
   const db = board.db;
   db.exec(`
@@ -110,19 +110,23 @@ export function createCustomerIntakeRoutes({ board, directory }) {
     });
   }
 
-  function link(body) {
-    const taskId = assertNonEmptyString(body.task_id, 'task_id', 128);
+  function link(row, taskId) {
+    if (row.task_id === taskId) return ownerView(row);
+    if (row.task_id !== null || linkedRequest.get(taskId)) {
+      throw new TeamError('CONFLICT', 'This request or task is already linked');
+    }
+    if (!currentTask.get(taskId)) {
+      throw new TeamError('TASK_NOT_FOUND', 'Product task assignment was not found');
+    }
+    linkRequest.run(taskId, accountId, row.request_id);
+    return ownerView(readRequest(row.request_id));
+  }
+
+  function assign(body) {
     return board.tx(() => {
-      const row = readRequest(body.request_id);
-      if (row.task_id === taskId) return { request: ownerView(row) };
-      if (row.task_id !== null || linkedRequest.get(taskId)) {
-        throw new TeamError('CONFLICT', 'This request or task is already linked');
-      }
-      if (!currentTask.get(taskId)) {
-        throw new TeamError('TASK_NOT_FOUND', 'Product task assignment was not found');
-      }
-      linkRequest.run(taskId, accountId, row.request_id);
-      return { request: ownerView(readRequest(row.request_id)) };
+      const row = readRequest(body.customer_request_id);
+      const { assignment } = assignTask(body, row.request_id);
+      return { request: link(row, assignment.task_id), assignment };
     });
   }
 
@@ -153,7 +157,11 @@ export function createCustomerIntakeRoutes({ board, directory }) {
       return { request: customerView(readRequest(params.request_id)) };
     } },
     'GET /team/requests': { auth: 'owner', handle: ({ params }) => list(params, ownerView) },
-    'POST /team/requests/link': { auth: 'owner', handle: ({ body }) => link(body) },
+    'POST /team/requests/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
+    'POST /team/requests/link': { auth: 'owner', handle: ({ body }) => {
+      const taskId = assertNonEmptyString(body.task_id, 'task_id', 128);
+      return board.tx(() => ({ request: link(readRequest(body.request_id), taskId) }));
+    } },
     'POST /team/requests/relay': { auth: 'owner', handle: ({ body }) => relay(body) },
   };
 }

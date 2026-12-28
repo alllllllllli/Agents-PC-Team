@@ -18,7 +18,7 @@ function unauthorized() {
   throw new TeamError('UNAUTHORIZED', 'The authenticated device does not own this assignment');
 }
 
-export function createProductTaskRoutes({ board, directory }) {
+export function createProductTaskWorkflow({ board, directory }) {
   const db = board.db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS product_task_assignment (
@@ -68,7 +68,7 @@ export function createProductTaskRoutes({ board, directory }) {
     return row;
   }
 
-  function assign(body) {
+  function assign(body, customerRequestId = null) {
     const requestId = identifier(body.request_id, 'request_id');
     const agentId = identifier(body.agent_id, 'agent_id');
     const title = assertNonEmptyString(body.title, 'title', 200);
@@ -85,11 +85,14 @@ export function createProductTaskRoutes({ board, directory }) {
     if (!lead || !target?.device_id || !roster.devices.some((device) => device.device_id === target.device_id)) {
       throw new TeamError('INVALID_FIELD', 'A lead and a member on a paired device are required');
     }
+    const taskRequestId = customerRequestId === null
+      ? `product:${requestId}`
+      : `product-customer:${JSON.stringify([customerRequestId, requestId])}`;
     return board.tx(() => {
       const { task, deduped } = board.createTask({
         title, brief, acceptance,
         blockedBy: body.blocked_by ?? [],
-        requestId: `product:${requestId}`,
+        requestId: taskRequestId,
       }, lead.agent_id);
       const prior = assignmentById.get(task.task_id);
       if (prior) {
@@ -236,7 +239,7 @@ export function createProductTaskRoutes({ board, directory }) {
           || (state === 'assigned' && task.lease_owner === agentId)));
   }
 
-  return {
+  const routes = {
     'POST /team/tasks/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/tasks/reassign': { auth: 'owner', handle: ({ body }) => reassign(body) },
     'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => details(params.task_id) },
@@ -246,4 +249,5 @@ export function createProductTaskRoutes({ board, directory }) {
     'POST /worker/tasks/heartbeat': { auth: 'device', handle: ({ identity, body }) => renew(identity, body) },
     'POST /worker/tasks/submit': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
   };
+  return { assign, routes };
 }

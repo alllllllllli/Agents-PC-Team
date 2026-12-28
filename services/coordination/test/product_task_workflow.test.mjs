@@ -53,11 +53,22 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   await call('/team/agents/upsert', workAgent);
   const spec = { request_id: 'first-task', agent_id: 'member', runtime: 'codex', title: 'Record arithmetic',
     brief: 'Compute 6 times 7', acceptance: 'Evidence contains 42' };
-  const { assignment } = await call('/team/tasks/assign', spec);
-  assert.deepEqual((await call('/team/tasks/assign', spec)).assignment, assignment);
-  await call('/team/tasks/assign', { ...spec, title: 'Another title' }, undefined, 409);
+  const assignRoute = '/team/requests/assign';
+  const customerAssignment = { ...spec, customer_request_id: intake.request_id };
+  await call(assignRoute, customerAssignment, customerHeaders, 401);
+  await call(assignRoute, { ...customerAssignment, customer_request_id: 'missing' }, undefined, 404);
+  await call(assignRoute, { ...customerAssignment, agent_id: 'unknown' }, undefined, 400);
+  assert.deepEqual(server.board.readAllTasks(), []);
+  assert.equal((await call(customerDetail, undefined, customerHeaders)).request.status, 'received');
+  const [created, retried] = await Promise.all([call(assignRoute, customerAssignment), call(assignRoute, customerAssignment)]);
+  assert.deepEqual(retried, created);
+  const { assignment } = created;
   const taskId = assignment.task_id;
-  await call('/team/requests/link', { request_id: intake.request_id, task_id: taskId });
+  assert.equal(created.request.task_id, taskId);
+  assert.equal(created.request.status, 'in_progress');
+  await call(assignRoute, { ...customerAssignment, title: 'Changed task' }, undefined, 409);
+  await call(assignRoute, { ...customerAssignment, request_id: 'competing-assignment' }, undefined, 409);
+  assert.deepEqual(server.board.readAllTasks().map((task) => task.task_id), [taskId]);
   const relay = { request_id: intake.request_id, message: 'The result is 42.' };
   await call('/team/requests/relay', relay, undefined, 409);
   assert.equal((await call(customerDetail, undefined, customerHeaders)).request.result, null);
@@ -88,6 +99,9 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
 
   await server.close();
   server = await start();
+  const retriedAfterRestart = await call(assignRoute, customerAssignment);
+  assert.equal(retriedAfterRestart.assignment.task_id, taskId);
+  assert.equal(retriedAfterRestart.request.task_id, taskId);
   const renewedWorkerApi = deviceApi(endpoint(), worker.token);
   assert.deepEqual((await renewedWorkerApi('/worker/tasks')).assignments.map((item) => item.task_id), [taskId]);
   const claim = await renewedWorkerApi('/worker/tasks/claim', { task_id: taskId });

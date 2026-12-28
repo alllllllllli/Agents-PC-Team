@@ -27,7 +27,7 @@ import path from 'node:path';
 import { DEFAULT_BLOB_RETENTION_MS } from './backend.js';
 import { createCustomerIntakeRoutes } from './customer_intake.js';
 import { describeErrorCode, TeamError } from './domain.js';
-import { createProductTaskRoutes } from './product_task_workflow.js';
+import { createProductTaskWorkflow } from './product_task_workflow.js';
 import { SessionIndexStore, validateSessionIndexIdentity } from './session_index_store.js';
 import { Board } from './store.js';
 import { TeamRegistry } from './team_registry.js';
@@ -859,7 +859,11 @@ export async function startBoardService(opts = {}) {
         now: opts.teamRegistryClock,
       });
       const context = { board, directory: teamRegistry };
-      productRoutes = { ...createProductTaskRoutes(context), ...createCustomerIntakeRoutes(context) };
+      const taskWorkflow = createProductTaskWorkflow(context);
+      productRoutes = {
+        ...taskWorkflow.routes,
+        ...createCustomerIntakeRoutes({ ...context, assignTask: taskWorkflow.assign }),
+      };
     }
     sessionIndexStore = opts.sessionIndexStore ?? (
       ownsSessionIndexStore ? new SessionIndexStore(board.dbPath + '.session-index.sqlite') : null
