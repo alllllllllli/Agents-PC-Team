@@ -44,3 +44,5 @@ node services/worker-control/coordinate.mjs --watch
 The lead receives the listed URIs and descriptions when it plans a task. It can attach an exact selection from the catalog. The worker receives the selected documents using its active lease. An empty catalog permits dispatch without document grants.
 
 A local integration check used a live OpenViking project document and a real coordination service with temporary data. A paired Windows worker claimed the task, retrieved its granted document, and submitted evidence that the owner accepted. The worker's task callback checked the document text directly. The runtime adapter was covered separately by the memory and subagent integration tests with a test execution callback.
+
+A separate Windows integration run used OpenCode 2.6.7 for the lead, worker, and customer reply. The lead selected the arithmetic reference from a two-document catalog. The paired worker read only the selected document through its lease, submitted evidence, and the coordinator reviewed it and published `42`. This run used a temporary service with an OpenViking-compatible document endpoint and a standalone OpenCode worker session.
