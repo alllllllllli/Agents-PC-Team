@@ -70,7 +70,7 @@ Session index synchronization sends source, device, session, and revision metada
 
 Build the client with Qt 6.12.1. The presets use the MSVC 2022 x64 kit on Windows and the Android arm64-v8a kit, NDK 27.2.12479018, and JDK 21 for Android. [Qt for Android](https://doc.qt.io/qt-6/android.html)
 
-Run a local coordination-service integration check with `npm run smoke` from `services/coordination`. The smoke test starts the product service on loopback with temporary credentials and storage, checks health, synchronizes a Windows-device session index, reads it from a second device on the same account, verifies account isolation, and removes its temporary state.
+Run `npm run smoke` from `services/coordination` to verify local health, cross-device index synchronization, account isolation, and recovery of paired devices, task evidence, and customer replies. The smoke test uses temporary credentials and storage. The [connectivity guide](docs/connectivity.md#back-up-and-restore-the-coordination-service) covers backing up a running deployment's data after a clean shutdown.
 
 Configure and build the Windows client and Android package with the project presets:
 
@@ -100,9 +100,9 @@ $env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInpu
 npm --prefix services/coordination start
 ```
 
-The default endpoint is `http://127.0.0.1:13090`. Use the [connectivity guide](docs/connectivity.md) when the client and service run on different devices.
+The default endpoint is `http://127.0.0.1:13090`. Use the [connectivity guide](docs/connectivity.md) when the client and service run on different devices. In the Qt client, set the coordination address in **团队**, select **生成配对码…**, and enter the owner token. Use **配对此设备…** on each device with a fresh code. The team page can also create the lead agent and bind a fixed member to a paired device.
 
-In a separate PowerShell terminal, enter the same owner token and create a one-time pairing code. Enter it in **团队 → 配对此设备** on each client, using a new code for each device.
+For command-line setup, enter the same owner token in a separate PowerShell terminal and create a one-time pairing code.
 
 ```powershell
 $origin = 'http://127.0.0.1:13090'

@@ -39,7 +39,7 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 
 - Connect the mobile client to the shared team and task contracts.
 - Extend the task client to product team identity and device ownership after the account and pairing boundary is available.
-- Pairing and roster presence were verified in the Windows native UI and Android emulator. Windows also restored its paired device after a restart.
+- Pairing, roster presence, and credential restoration after a client restart were verified in the Windows native UI and Android emulator. The Windows team page also issued a one-time pairing code and created the lead and a device-bound fixed member.
 - The Windows task detail can reassign a task after the old worker's lease expires. The same task moves to the new device queue.
 - Exercise disconnect, reconnect, lease expiry, retry, and reassignment behavior.
 - Present a customer-service chat entry, a lead-agent task view, and a team graph with member ancestry, device, task, and presence.
@@ -54,7 +54,7 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 ## Milestone 6: Sakura FRP connectivity and release readiness
 
 - Finish module-level migration and remove duplicate representations where compatibility permits.
-- Verify installation, configuration, upgrade, security, and recovery paths.
+- The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. Verify upgrade and recovery against the live deployment.
 - Publish a product-level quick start and contribution guide.
 - Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. Local tests and the coordination service behind a local HTTPS proxy passed. Verify a live Sakura endpoint from Windows and Android.
 - Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
