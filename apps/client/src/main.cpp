@@ -1130,25 +1130,19 @@ private:
             token_input_->setFocus();
             return;
         }
-        const auto device_token = session_token_input_->text().trimmed().toUtf8();
-        if (endpoint != credential_endpoint_ || device_token.isEmpty()) {
-            report("请先在团队页配对此设备，再派发任务。", true);
-            return;
-        }
-        const auto request = device_request(endpoint, "/team/roster", device_token);
+        const auto request = task_request(endpoint, "/team/agents", owner_token);
         assignment_roster_pending_ = true;
         report("正在读取可派发成员…", false);
         auto* reply = network_->get(request);
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, endpoint, owner_token, device_token, customer_request_id, customer_message,
+                [this, reply, endpoint, owner_token, customer_request_id, customer_message,
                  latest_clarification_id, report] {
             assignment_roster_pending_ = false;
             const auto result = read_device_reply(reply);
             if (endpoint != device_service_url(endpoint_input_->text())
-                || owner_token != token_input_->text().trimmed().toUtf8()
-                || device_token != session_token_input_->text().trimmed().toUtf8()) return;
+                || endpoint != owner_credential_endpoint_ || owner_token != token_input_->text().trimmed().toUtf8()) return;
             if (!result.error.isEmpty()) {
-                report("无法读取团队名册。请在团队页完成设备配对后重试。\n" + result.error, true);
+                report("无法读取团队名册。\n" + result.error, true);
                 return;
             }
             const auto choices = assignment_members(result.body);
@@ -1432,28 +1426,23 @@ private:
     void prepare_reassignment(QWidget* panel, QLabel* status, QPushButton* move, const QUrl& endpoint,
                               const QByteArray& owner_token, const QString& task_id, const QString& current_agent) {
         const auto connection_matches = [this, endpoint, owner_token] {
-            return endpoint == device_service_url(endpoint_input_->text())
+            return endpoint == device_service_url(endpoint_input_->text()) && endpoint == owner_credential_endpoint_
                 && owner_token == token_input_->text().trimmed().toUtf8();
         };
-        const auto device_token = session_token_input_->text().trimmed().toUtf8();
-        if (!connection_matches() || endpoint != credential_endpoint_ || device_token.isEmpty()) {
-            status->setText("请检查拥有者密钥和此设备的配对状态，再重新打开任务详情。");
+        if (!connection_matches()) {
+            status->setText("请检查拥有者密钥，再重新打开任务详情。");
             return;
         }
-        const auto device_connection_matches = [this, endpoint, device_token, connection_matches] {
-            return connection_matches() && endpoint == credential_endpoint_
-                && device_token == session_token_input_->text().trimmed().toUtf8();
-        };
 
         move->setEnabled(false);
         status->setText("正在读取可转派成员…");
-        auto* roster_reply = network_->get(device_request(endpoint, "/team/roster", device_token));
+        auto* roster_reply = network_->get(task_request(endpoint, "/team/agents", owner_token));
         connect(roster_reply, &QNetworkReply::finished, panel,
                 [this, roster_reply, panel, status, move, endpoint, owner_token, task_id, current_agent,
-                 device_connection_matches] {
+                 connection_matches] {
             const auto result = read_device_reply(roster_reply);
             move->setEnabled(true);
-            if (!device_connection_matches()) {
+            if (!connection_matches()) {
                 status->setText("协调服务连接已更改，请重新打开任务详情。");
                 return;
             }
@@ -1482,7 +1471,7 @@ private:
             connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
             connect(submit, &QPushButton::clicked, &dialog, &QDialog::accept);
             if (dialog.exec() != QDialog::Accepted || !panel_guard) return;
-            if (!device_connection_matches()) {
+            if (!connection_matches()) {
                 status->setText("协调服务连接已更改，请重新打开任务详情。");
                 return;
             }
@@ -1495,7 +1484,7 @@ private:
                 QJsonDocument(body).toJson(QJsonDocument::Compact));
             connect(reply, &QNetworkReply::finished, panel,
                     [this, reply, panel, status, move, endpoint, owner_token, task_id, agent_id,
-                     device_connection_matches] {
+                     connection_matches] {
                 const auto result = read_device_reply(reply);
                 if (!result.error.isEmpty()) {
                     status->setText("转派失败：" + result.error);
@@ -1510,7 +1499,7 @@ private:
                     return;
                 }
                 status->setText("任务已转派。");
-                if (device_connection_matches()) {
+                if (connection_matches()) {
                     load_assignment_details(panel, endpoint, owner_token, task_id);
                     load_tasks("任务已转派。");
                 }
