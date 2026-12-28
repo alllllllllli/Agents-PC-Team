@@ -17,6 +17,23 @@ const codexDecisionFlags = [
   '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
 ];
 
+function codexProviderFlags({ model, baseUrl, tokenEnv, headerEnv }) {
+  const provider = 'model_providers.team_decision';
+  const settings = {
+    model,
+    model_provider: 'team_decision',
+    [`${provider}.name`]: 'Team decision provider',
+    [`${provider}.base_url`]: baseUrl,
+    [`${provider}.wire_api`]: 'responses',
+    [`${provider}.env_key`]: tokenEnv,
+  };
+  for (const [name, variable] of Object.entries(headerEnv)) {
+    settings[`${provider}.env_http_headers."${name}"`] = variable;
+  }
+  return Object.entries(settings).filter(([, value]) => value !== undefined)
+    .flatMap(([key, value]) => ['-c', `${key}=${JSON.stringify(value)}`]);
+}
+
 export function deviceApi(endpoint, token) {
   return coordinationApi(endpoint, token, 'x-team-device-token');
 }
@@ -50,7 +67,9 @@ export function coordinationApi(endpoint, token, tokenHeader) {
   };
 }
 
-export function runLocalRuntime({ assignment, executable, workspace, signal, instructions, memory, decisionOnly = false }) {
+export function runLocalRuntime({
+  assignment, executable, workspace, signal, instructions, memory, decisionOnly = false, codexProvider,
+}) {
   const { task, runtime, review_note: reviewNote } = assignment;
   const prompt = [task.title, task.brief, `Acceptance criteria: ${task.acceptance}`,
     reviewNote ? `Requested changes: ${reviewNote}` : '',
@@ -62,7 +81,8 @@ export function runLocalRuntime({ assignment, executable, workspace, signal, ins
   const useStdin = codex || decisionOnly || Boolean(memory?.length);
   const args = codex
     ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      ...(decisionOnly ? codexDecisionFlags : []), '-']
+      ...(decisionOnly ? codexDecisionFlags : []),
+      ...(decisionOnly && codexProvider ? codexProviderFlags(codexProvider) : []), '-']
     : decisionOnly ? ['--standalone', 'run', '--archived', '--format', 'json']
       : useStdin ? ['run', '--format', 'json'] : ['run', '--format', 'json', '--', prompt];
   return new Promise((resolve, reject) => {

@@ -79,6 +79,15 @@ node services/worker-control/coordinate.mjs $requestId
 
 The default decision runtime is Codex. To use OpenCode, set `AGENTS_PC_TEAM_COORDINATOR_RUNTIME` to `opencode` and point `AGENTS_PC_TEAM_RUNTIME_BIN` to the authenticated `opencode-cli.exe`. The OpenCode coordinator runs in a standalone archived session with a temporary configuration directory and a deny-all tool permission setting. Use a provider available through OpenCode's runtime authentication or provider environment. This process skips global OpenCode configuration, including its custom provider definitions and MCP integrations.
 
+For a custom Codex Responses API provider, set `AGENTS_PC_TEAM_CODEX_PROVIDER` with the model, HTTPS base URL, and the names of any credential environment variables. `token_env` and `header_env` are optional. Put bearer and header values in the named variables. The coordinator skips global Codex settings and passes these provider fields alongside its read-only decision settings.
+
+```powershell
+$env:TEAM_PROVIDER_TOKEN = Read-Host 'Model provider token' -MaskInput
+$env:AGENTS_PC_TEAM_CODEX_PROVIDER = '{"model":"provider-model","base_url":"https://provider.example/v1","token_env":"TEAM_PROVIDER_TOKEN"}'
+```
+
+When a provider requires an additional header, add a `header_env` mapping such as `{"X-Provider-Scope":"TEAM_PROVIDER_SCOPE"}` and set the named variable in the coordinator process.
+
 The coordinator gives the customer request and its clarification history to the configured model. If a question is needed, the customer can answer on any paired device. Run the command again after that answer. For a ready request, the lead prepares a task and dispatches it to an online, idle member from the configured map. `awaiting_member` means no such member is available. `deferred` means the lead could not assign the request to the available runtimes.
 
 Run the command after a worker has submitted evidence to have the lead review it. The coordinator can return it once with a reason. Later returns or review of large evidence remain available in Qt. Acceptance enables customer service to draft and publish the reply from the accepted evidence. A rerun after an interrupted reply resumes from the accepted result. A completed request is skipped. The manual operations above can be used at any point.

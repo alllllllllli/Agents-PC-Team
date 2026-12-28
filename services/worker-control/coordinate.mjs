@@ -58,6 +58,29 @@ function readMemoryCatalog(config) {
   }
 }
 
+export function readCodexProvider(config) {
+  if (config === undefined) return undefined;
+  try {
+    const provider = JSON.parse(config);
+    const { model, base_url: baseUrl, token_env: tokenEnv, header_env: headerEnv = {} } = provider;
+    const environmentName = (value) => typeof value === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(value)
+      && !value.toUpperCase().startsWith('AGENTS_PC_TEAM_');
+    const url = new URL(baseUrl);
+    if (Object.keys(provider).some((key) => !['model', 'base_url', 'token_env', 'header_env'].includes(key))
+        || !text(model, 128) || /[\x00-\x1f\x7f]/.test(model)
+        || typeof baseUrl !== 'string' || url.protocol !== 'https:'
+        || url.username || url.password || url.search || url.hash
+        || (tokenEnv !== undefined && !environmentName(tokenEnv))
+        || !headerEnv || typeof headerEnv !== 'object' || Array.isArray(headerEnv)
+        || Object.entries(headerEnv).some(([name, value]) => !/^[A-Za-z0-9-]+$/.test(name) || !environmentName(value))) {
+      throw new Error();
+    }
+    return { model, baseUrl: url.href, tokenEnv, headerEnv };
+  } catch {
+    throw new Error('Set AGENTS_PC_TEAM_CODEX_PROVIDER to a JSON object with model, an HTTPS base_url, and optional token_env and header_env variable names.');
+  }
+}
+
 const pollIntervalMs = 6_000;
 const retryDelayMs = 60_000;
 
@@ -196,13 +219,14 @@ export function createCoordinationCycle({ request, decide, memberRuntimes, memor
   };
 }
 
-export async function runtimeDecision({ runtime, role, context, executable, workspace, signal }) {
+export async function runtimeDecision({ runtime, role, context, executable, workspace, signal, codexProvider }) {
   const timeout = AbortSignal.timeout(180_000);
   const reply = await runLocalRuntime({
     assignment: { runtime, task: {
       title: role, brief: JSON.stringify(context), acceptance: 'Produce the specified JSON object as your final message.',
     } },
     executable, workspace, signal: signal ? AbortSignal.any([timeout, signal]) : timeout, decisionOnly: true,
+    codexProvider,
   });
   if (reply.outcome !== 'pass') throw new Error(`${runtime} did not return a usable decision.`);
   try {
@@ -227,6 +251,7 @@ async function main(env, [requestId, ...extraArgs]) {
     throw new Error('Set AGENTS_PC_TEAM_MEMBER_RUNTIMES to a JSON object mapping member IDs to codex or opencode.');
   }
   const memoryCatalog = readMemoryCatalog(env.AGENTS_PC_TEAM_MEMORY_CATALOG);
+  const codexProvider = runtime === 'codex' ? readCodexProvider(env.AGENTS_PC_TEAM_CODEX_PROVIDER) : undefined;
   const request = coordinationApi(env.AGENTS_PC_TEAM_ENDPOINT, env.AGENTS_PC_TEAM_BOARD_TOKEN, 'x-team-token');
   const workspace = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-coordinate-'));
   const shutdown = new AbortController();
@@ -234,7 +259,9 @@ async function main(env, [requestId, ...extraArgs]) {
   process.once('SIGINT', stop);
   process.once('SIGTERM', stop);
   const memberRuntimes = new Map(Object.entries(workerConfig));
-  const decide = (role, context) => runtimeDecision({ runtime, role, context, executable, workspace, signal: shutdown.signal });
+  const decide = (role, context) => runtimeDecision({
+    runtime, role, context, executable, workspace, signal: shutdown.signal, codexProvider,
+  });
   const report = (result) => console.log(JSON.stringify(result));
   try {
     if (!watch) {

@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { advanceRequest, createCoordinationCycle, runtimeDecision } from '../../worker-control/coordinate.mjs';
+import { advanceRequest, createCoordinationCycle, readCodexProvider, runtimeDecision } from '../../worker-control/coordinate.mjs';
 import { coordinationApi, deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
 
@@ -16,7 +16,23 @@ test('Codex decisions start with configuration overrides accepted by the CLI', a
     const assert = require('node:assert/strict');
     const args = process.argv.slice(2);
     const valuesFor = (option) => args.flatMap((arg, index) => arg === option ? [args[index + 1]] : []);
-    assert.deepEqual(valuesFor('-c'), ['approval_policy="never"', 'web_search="disabled"']);
+    const hasProvider = args.includes('model_provider="team_decision"');
+    const overrides = ['approval_policy="never"', 'web_search="disabled"'];
+    if (hasProvider) {
+      overrides.push(
+        'model="test-model"',
+        'model_provider="team_decision"',
+        'model_providers.team_decision.name="Team decision provider"',
+        'model_providers.team_decision.base_url="https://provider.example.test/v1"',
+        'model_providers.team_decision.wire_api="responses"',
+        'model_providers.team_decision.env_key="TEAM_PROVIDER_TOKEN"',
+        'model_providers.team_decision.env_http_headers."X-Provider-Scope"="TEAM_PROVIDER_SCOPE"',
+      );
+      assert.equal(process.env.TEAM_PROVIDER_TOKEN, 'fixture-token');
+      assert.equal(process.env.TEAM_PROVIDER_SCOPE, 'fixture-scope');
+      assert.equal(process.env.AGENTS_PC_TEAM_BOARD_TOKEN, undefined);
+    }
+    assert.deepEqual(valuesFor('-c'), overrides);
     for (const feature of ['memories', 'multi_agent', 'shell_tool', 'apps', 'plugins']) {
       assert.ok(valuesFor('--disable').includes(feature));
     }
@@ -29,12 +45,37 @@ test('Codex decisions start with configuration overrides accepted by the CLI', a
     process.stdin.resume();
     process.stdin.on('end', () => {
       console.log(JSON.stringify({ type: 'item.completed', item: {
-        type: 'agent_message', text: JSON.stringify({ decision: 'ready' }),
+        type: 'agent_message', text: JSON.stringify({ decision: 'ready', provider: hasProvider }),
       } }));
     });
   `);
-  assert.deepEqual(await runtimeDecision({ runtime: 'codex', role: 'Customer service', context: {},
-    executable: process.execPath, workspace }), { decision: 'ready' });
+  const settings = { runtime: 'codex', role: 'Customer service', context: {}, executable: process.execPath, workspace };
+  assert.deepEqual(await runtimeDecision(settings), { decision: 'ready', provider: false });
+  const provider = {
+    model: 'test-model', base_url: 'https://provider.example.test/v1',
+    token_env: 'TEAM_PROVIDER_TOKEN', header_env: { 'X-Provider-Scope': 'TEAM_PROVIDER_SCOPE' },
+  };
+  for (const fields of [
+    { token_env: 'AGENTS_PC_TEAM_BOARD_TOKEN' },
+    { header_env: { 'X-Provider-Scope': 'AGENTS_PC_TEAM_BOARD_TOKEN' } },
+    { base_url: 'https://user:password@provider.example.test/v1' },
+    { mcp_servers: {} },
+  ]) {
+    assert.throws(() => readCodexProvider(JSON.stringify({ ...provider, ...fields })), /AGENTS_PC_TEAM_CODEX_PROVIDER/);
+  }
+  const fixtures = {
+    TEAM_PROVIDER_TOKEN: 'fixture-token', TEAM_PROVIDER_SCOPE: 'fixture-scope', AGENTS_PC_TEAM_BOARD_TOKEN: 'fixture-board',
+  };
+  for (const [name, value] of Object.entries(fixtures)) {
+    const saved = process.env[name];
+    process.env[name] = value;
+    t.after(() => {
+      if (saved === undefined) delete process.env[name];
+      else process.env[name] = saved;
+    });
+  }
+  const codexProvider = readCodexProvider(JSON.stringify(provider));
+  assert.deepEqual(await runtimeDecision({ ...settings, codexProvider }), { decision: 'ready', provider: true });
 });
 
 test('coordinator clarifies, dispatches, reviews, and replies against current service state', async (t) => {
