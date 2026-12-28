@@ -403,6 +403,11 @@ private:
         team_connection_row_->addWidget(issue_code);
         layout->addLayout(team_connection_row_);
 
+        auto* add_member = new QPushButton("添加团队成员…", page);
+        add_member->setMinimumHeight(36);
+        connect(add_member, &QPushButton::clicked, this, [this, add_member] { prepare_team_member(add_member); });
+        layout->addWidget(add_member, 0, Qt::AlignLeft);
+
         team_state_ = new QLabel("配对此设备，或在“会话”页输入已有设备凭证。", page);
         team_state_->setObjectName("muted");
         team_state_->setWordWrap(true);
@@ -495,6 +500,118 @@ private:
             value.selectAll();
             value.setFocus();
             dialog.exec();
+        });
+    }
+
+    void prepare_team_member(QPushButton* button) {
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        const auto device_token = session_token_input_->text().trimmed().toUtf8();
+        if (endpoint.isEmpty() || endpoint != credential_endpoint_ || device_token.isEmpty()) {
+            team_state_->setText("请先在此协调服务上配对设备，再添加团队成员。");
+            return;
+        }
+        const auto owner_token = endpoint == owner_credential_endpoint_ ? token_input_->text().trimmed().toUtf8()
+                                                                       : QByteArray{};
+        const auto connection_matches = [this, endpoint, device_token] {
+            return endpoint == credential_endpoint_ && endpoint == device_service_url(endpoint_input_->text())
+                && device_token == session_token_input_->text().trimmed().toUtf8();
+        };
+        button->setEnabled(false);
+        team_state_->setText("正在读取团队名册…");
+        auto* reply = network_->get(device_request(endpoint, "/team/roster", device_token));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, button, endpoint, owner_token, connection_matches] {
+            button->setEnabled(true);
+            const auto result = read_device_reply(reply);
+            if (!connection_matches()) return;
+            if (!result.error.isEmpty()) {
+                team_state_->setText("读取团队名册失败：" + result.error);
+                return;
+            }
+            const auto agents = result.body.value("agents").toArray();
+            QString lead_id;
+            QString lead_name;
+            for (const auto& entry : agents) {
+                const auto agent = entry.toObject();
+                if (agent.value("role").toString() != "lead") continue;
+                lead_id = agent.value("agent_id").toString();
+                lead_name = agent.value("name").toString(lead_id);
+                break;
+            }
+            QDialog dialog(this);
+            const bool creates_lead = lead_id.isEmpty();
+            dialog.setWindowTitle(creates_lead ? "创建主 Agent" : "添加固定成员");
+            QFormLayout form(&dialog);
+            QLineEdit name(&dialog);
+            name.setAccessibleName("成员名称");
+            name.setMaxLength(120);
+            form.addRow("成员名称", &name);
+            QComboBox devices(&dialog);
+            devices.setAccessibleName("成员设备");
+            if (creates_lead) devices.addItem("暂不绑定设备", QString{});
+            for (const auto& entry : result.body.value("devices").toArray()) {
+                const auto device = entry.toObject();
+                const auto id = device.value("device_id").toString();
+                if (id.isEmpty()) continue;
+                devices.addItem(QString("%1 · %2").arg(device.value("name").toString(id), id), id);
+            }
+            if (devices.count() == 0) {
+                team_state_->setText("请先配对固定成员要使用的设备。");
+                return;
+            }
+            if (!creates_lead) {
+                auto* parent = new QLabel(lead_name, &dialog);
+                parent->setTextFormat(Qt::PlainText);
+                form.addRow("直属主 Agent", parent);
+            }
+            form.addRow("成员设备", &devices);
+            QLineEdit secret(&dialog);
+            secret.setAccessibleName("拥有者服务密钥");
+            secret.setEchoMode(QLineEdit::Password);
+            if (owner_token.isEmpty()) form.addRow("拥有者服务密钥", &secret);
+            else secret.hide();
+            QPushButton cancel("取消", &dialog);
+            QPushButton save("创建", &dialog);
+            save.setEnabled(false);
+            form.addRow(&cancel, &save);
+            const auto validate = [&] {
+                save.setEnabled(!name.text().trimmed().isEmpty()
+                    && (!owner_token.isEmpty() || !secret.text().trimmed().isEmpty()));
+            };
+            connect(&name, &QLineEdit::textChanged, &dialog, validate);
+            connect(&secret, &QLineEdit::textChanged, &dialog, validate);
+            connect(&cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+            connect(&save, &QPushButton::clicked, &dialog, &QDialog::accept);
+            team_state_->clear();
+            if (dialog.exec() != QDialog::Accepted || !connection_matches()) return;
+
+            const auto agent_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+            QJsonObject body{{"agent_id", agent_id}, {"name", name.text().trimmed()},
+                             {"role", creates_lead ? "lead" : "member"}};
+            const auto device_id = devices.currentData().toString();
+            if (!device_id.isEmpty()) body.insert("device_id", device_id);
+            if (!creates_lead) body.insert("parent_agent_id", lead_id);
+            const auto token = owner_token.isEmpty() ? secret.text().trimmed().toUtf8() : owner_token;
+            if (!owner_token.isEmpty() && (endpoint != owner_credential_endpoint_
+                || owner_token != token_input_->text().trimmed().toUtf8())) {
+                team_state_->setText("拥有者服务密钥已更改，请重新打开添加窗口。");
+                return;
+            }
+            button->setEnabled(false);
+            team_state_->setText("正在添加团队成员…");
+            auto* write_reply = network_->post(task_request(endpoint, "/team/agents/upsert", token),
+                QJsonDocument(body).toJson(QJsonDocument::Compact));
+            connect(write_reply, &QNetworkReply::finished, this,
+                    [this, button, write_reply, agent_id, connection_matches] {
+                button->setEnabled(true);
+                const auto outcome = read_device_reply(write_reply);
+                if (!connection_matches()) return;
+                if (!outcome.error.isEmpty() || outcome.body.value("agent_id").toString() != agent_id) {
+                    const auto message = QString("无法确认成员已添加，请刷新名册核对。");
+                    team_state_->setText(outcome.error.isEmpty() ? message : message + '\n' + outcome.error);
+                    return;
+                }
+                refresh_team_roster(true);
+            });
         });
     }
 
