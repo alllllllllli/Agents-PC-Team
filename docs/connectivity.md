@@ -35,3 +35,13 @@ Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
 ```
 
 The adapter follows the Sakura v4 client in the dsh-Go fork, branch `codex/sakura-frp-relay`, commit `9d4a3379fa1aac9875b070ac6a5143d9f081dc87`. Local tests cover the API request shapes and coordination probe. Live verification requires a Sakura tunnel pointing to an Agents-PC Team deployment.
+
+## Back up and restore the coordination service
+
+Stop the coordination service cleanly before copying its state. The service stores tasks and customer requests, paired devices and agent identities, and session indexes in three SQLite databases under `AGENTS_PC_TEAM_DATA_DIR/coordination`. Copy the entire data directory while the service is stopped so the databases and local audit records describe the same point in time. The default data directory on Windows is `%LOCALAPPDATA%\Agents-PC-Team`. On Linux it is `$XDG_STATE_HOME/agents-pc-team`, or `~/.local/state/agents-pc-team` if `XDG_STATE_HOME` is unset.
+
+Keep the deployment settings separately, including the owner account ID, owner and read tokens, any configured device credentials, and the HTTPS endpoint configuration. Protect both copies since the service state includes customer requests and task evidence.
+
+Restore into a new data directory and point `AGENTS_PC_TEAM_DATA_DIR` at that copy. Start with the original owner account ID and deployment settings. Verify `/health`, an authenticated heartbeat from a paired device, and the latest expected index and task results before switching the endpoint back to production traffic. Keep the prior data directory for rollback. When restoring an older backup, reapply any device revocations made after its timestamp before reopening the endpoint.
+
+Run `npm --prefix services/coordination run smoke` from the repository root to exercise this copy-and-restart procedure with temporary data. It checks that a paired device retains its identity, a previously revoked device is rejected, and the session index, accepted evidence, and customer-visible result survive the restore.
