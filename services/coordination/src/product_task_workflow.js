@@ -73,6 +73,13 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     WHERE a.device_id = ? AND a.state IN ('assigned', 'running')
       AND t.lifecycle NOT IN ('done', 'canceled') ORDER BY t.created_at, a.task_id
   `);
+  const activeWork = db.prepare(`
+    SELECT a.agent_id, a.device_id, a.task_id
+    FROM product_task_assignment a JOIN task t ON t.task_id = a.task_id
+    WHERE a.state = 'running' AND t.lifecycle = 'working'
+      AND t.lease_owner = a.agent_id AND t.lease_until > ?
+    ORDER BY t.created_at, a.task_id
+  `);
   const memoryForTask = db.prepare('SELECT uri FROM product_task_memory WHERE task_id = ?');
   const grantMemory = db.prepare('INSERT INTO product_task_memory (task_id, uri) VALUES (?, ?)');
   const clearMemory = db.prepare('DELETE FROM product_task_memory WHERE task_id = ?');
@@ -152,14 +159,23 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
 
   function teamRoster(identity) {
     const roster = directory.roster(identity);
-    const now = Date.now();
+    const online = new Set(roster.devices.filter((device) => device.presence === 'online').map((device) => device.device_id));
+    const reported = new Map(roster.agents.filter((agent) => online.has(agent.device_id))
+      .map((agent) => [agent.agent_id, agent]));
+    const activeTasks = new Map();
+    for (const task of activeWork.all(Date.now())) {
+      const agent = reported.get(task.agent_id);
+      if (agent?.device_id === task.device_id
+          && (!activeTasks.has(agent.agent_id) || agent.current_task_id === task.task_id)) {
+        activeTasks.set(agent.agent_id, task.task_id);
+      }
+    }
     const agents = roster.agents.map((agent) => {
+      const taskId = activeTasks.get(agent.agent_id);
+      if (taskId !== undefined) return { ...agent, status: 'working', current_task_id: taskId };
       if (agent.status !== 'working' || agent.current_task_id === null) return agent;
-      const assignment = assignmentById.get(agent.current_task_id);
       // A device may report activity for work outside the product task board.
-      if (!assignment) return agent;
-      if (assignment.agent_id === agent.agent_id && assignment.device_id === agent.device_id
-          && leaseIsCurrent(assignment, now)) return agent;
+      if (!assignmentById.get(agent.current_task_id)) return agent;
       return { ...agent, status: 'idle', current_task_id: null };
     });
     return { ...roster, agents };

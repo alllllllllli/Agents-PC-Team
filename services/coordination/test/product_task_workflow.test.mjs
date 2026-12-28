@@ -111,10 +111,22 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   const workerApi = deviceApi(endpoint(), worker.token);
   assert.deepEqual((await workerApi('/worker/tasks')).assignments.map((item) => item.task_id), [taskId]);
   const expired = await workerApi('/worker/tasks/claim', { task_id: taskId });
-  await workerApi('/devices/heartbeat', { agent_id: 'member', status: 'working', current_task_id: taskId });
   const reportedMember = async (route, headers) => (await call(route, undefined, headers))
     .agents.find((agent) => agent.agent_id === 'member');
-  assert.equal((await reportedMember('/team/agents')).status, 'working');
+  for (const member of [
+    await reportedMember('/team/agents'),
+    await reportedMember('/team/roster', customerHeaders),
+  ]) {
+    assert.equal(member.status, 'working');
+    assert.equal(member.current_task_id, taskId);
+  }
+  await workerApi('/devices/heartbeat', { agent_id: 'member', status: 'idle', current_task_id: null });
+  assert.equal((await reportedMember('/team/agents')).current_task_id, taskId);
+  const nextAssignment = {
+    ...spec, request_id: 'dependent-task', blocked_by: [taskId], expected_device_id: worker.device_id,
+  };
+  await call('/team/tasks/assign', nextAssignment, undefined, 409);
+  await workerApi('/devices/heartbeat', { agent_id: 'member', status: 'working', current_task_id: taskId });
   server.board.db.prepare('UPDATE task SET lease_until = ? WHERE task_id = ?').run(Date.now() - 1, taskId);
   await server.close();
   server = await start();
@@ -127,9 +139,7 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
     assert.equal(member.status, 'idle');
     assert.equal(member.current_task_id, null);
   }
-  const { assignment: dependent } = await call('/team/tasks/assign', {
-    ...spec, request_id: 'dependent-task', blocked_by: [taskId], expected_device_id: worker.device_id,
-  });
+  const { assignment: dependent } = await call('/team/tasks/assign', nextAssignment);
   await assert.rejects(reconnectedWorkerApi('/worker/tasks/heartbeat', { task_id: taskId, attempt: expired.attempt }), { status: 409 });
   let executed = 0;
   const firstRun = await runAssignedTask({ request: reconnectedWorkerApi, runtime: 'codex', execute: async () => {
