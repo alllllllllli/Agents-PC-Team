@@ -38,7 +38,7 @@ Translate the product's agent and task contracts to the APIs of supported agent 
 
 ### Shared memory boundary
 
-Provides lead and member agents access to shared team context. Memory references can be attached to tasks and results. The contract defines how memory is referenced without tying task storage to one memory implementation.
+The owner can grant fixed members read access to specific OpenViking documents through their assigned tasks. Members can delegate a subset of those references to temporary subagents. Coordination checks the device, assignment, and active lease before returning each document. See [OpenViking task references](shared-memory.md).
 
 ### Session index boundary
 
@@ -95,7 +95,7 @@ flowchart TB
     Console <--> Memory
 ```
 
-The diagram shows the product boundaries. The C++ contracts, local catalog, Qt Widgets client, and imported coordination service are present. The task page reads the service task-list API. A product team-roster endpoint, account/session APIs, device worker, and runtime adapters remain pending.
+The Qt client pairs with coordination, shows the live team roster and task state, and synchronizes account session indexes. The device worker supports Codex and OpenCode. The customer coordinator uses a local decision runtime to advance requests through clarification, dispatch, evidence review, and publication.
 
 ## Source mapping
 
@@ -103,4 +103,4 @@ The candidate upstream projects and their known boundaries are recorded in [Sour
 
 ## Deployment direction
 
-The control plane runs on a server or always-on team device. The Qt client connects over the configured endpoint, and each worker executes on its assigned device. The coordination service owns task state and evidence. A separate account boundary will own device enrollment and session-index records. Sakura FRP can carry the endpoint while product authentication continues at the service layer.
+The control plane runs on a server or always-on team device. The coordination service owns device enrollment, task state, evidence, and account session-index records. Each worker executes on its assigned device. Sakura FRP can forward the HTTPS listener over a TCP tunnel while coordination authenticates the devices and owner.

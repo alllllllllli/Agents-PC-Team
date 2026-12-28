@@ -31,3 +31,5 @@ Include `memory_refs` alongside `request_id`, `agent_id`, and `title` in the own
 Claimed assignments carry the granted URIs. The worker retrieves each through `POST /worker/tasks/memory` with the task ID, claim attempt, and URI. To delegate a URI, the member includes it in the subtask's `memory_refs`. Omit that field to delegate without OpenViking documents. Use `memory_refs` on `POST /team/tasks/reassign` to grant access to the new assignee.
 
 The API and device worker support task grants. Grant selection in Qt and automatic selection by the coordinator remain pending.
+
+A local integration check used a live OpenViking project document and a real coordination service with temporary data. A paired Windows worker claimed the task, retrieved its granted document, and submitted evidence that the owner accepted. The worker's task callback checked the document text directly. The runtime adapter was covered separately by the memory and subagent integration tests with a test execution callback.
