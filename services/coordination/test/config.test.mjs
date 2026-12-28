@@ -65,6 +65,29 @@ test('service startup config rejects an invalid listen port', () => {
   );
 });
 
+test('HTTPS requires both a certificate file and a key file', () => {
+  const env = { AGENTS_PC_TEAM_BOARD_TOKEN: token, AGENTS_PC_TEAM_TLS_CERT_FILE: ' server.pem ' };
+  assert.throws(() => serviceOptionsFromEnvironment(env), /Set both/);
+  assert.deepEqual(serviceOptionsFromEnvironment({
+    ...env, AGENTS_PC_TEAM_TLS_KEY_FILE: 'key.pem',
+  }).tlsFiles, { cert: 'server.pem', key: 'key.pem' });
+});
+
+test('invalid TLS files fail startup before creating the service data directory', async (t) => {
+  const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-invalid-tls-'));
+  t.after(() => fs.rm(directory, { recursive: true, force: true }));
+  const invalidPem = path.join(directory, 'invalid.pem');
+  const dataDirectory = path.join(directory, 'state');
+  await fs.writeFile(invalidPem, 'invalid certificate and key');
+  await assert.rejects(startAgentsPcTeamService({
+    AGENTS_PC_TEAM_BOARD_TOKEN: token,
+    AGENTS_PC_TEAM_DATA_DIR: dataDirectory,
+    AGENTS_PC_TEAM_TLS_CERT_FILE: invalidPem,
+    AGENTS_PC_TEAM_TLS_KEY_FILE: invalidPem,
+  }), /Cannot load coordination TLS certificate and key/);
+  await assert.rejects(fs.stat(dataDirectory), { code: 'ENOENT' });
+});
+
 test('device authenticator binds one unique token to one valid account and device', () => {
   const authenticate = createDeviceTokenAuthenticator(JSON.stringify([
     { account_id: 'account-a', device_id: 'windows-1', token: 'windows-device-token-'.padEnd(32, 'a') },

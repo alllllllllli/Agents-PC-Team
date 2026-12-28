@@ -8,7 +8,7 @@
  *    `complete = true` 这种字段 —— 只有 `POST /complete`，由服务端在它自己的
  *    写事务里跑门禁。客户端无法绕过，也无法改判定。
  *
- * 2. **零依赖（只用 node:http）。** 这个插件要装进别人的 DSH profile，
+ * 2. **零依赖（只用 Node.js 内置 HTTP/HTTPS）。** 这个插件要装进别人的 DSH profile，
  *    多一个运行时依赖就多一次版本冲突的机会。原型阶段不值得。
  *
  * 3. **鉴权走共享密钥 + 常量时间比较。** 隧道已经是加密通道，但同机其他进程
@@ -22,6 +22,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import path from 'node:path';
 
 import { DEFAULT_BLOB_RETENTION_MS } from './backend.js';
@@ -176,14 +177,20 @@ function isOnValue(v) {
 /**
  * 监听地址的安全含义。
  *
- * 板服务**没有 TLS**，只靠共享密钥鉴权。绑定到回环地址时，网络上的攻击面是 0，
+ * HTTP 模式只靠共享密钥鉴权。绑定到回环地址时，外部设备无法直接连接，
  * 跨机由 SSH 隧道负责加密；绑定到 0.0.0.0 等于把"明文密钥 + 全部任务数据"
  * 放到网络上，只有确认流量走加密隧道/受信内网时才可接受。
  * /health 与启动日志共用这一句话，避免两处说法不一致。
  */
-function listenSecurity(host) {
+function listenSecurity(host, tls = false) {
   const h = String(host ?? '').toLowerCase();
   const loopback = h === 'localhost' || h === '::1' || h === '[::1]' || h === '127.0.0.1' || h.startsWith('127.');
+  if (tls) {
+    return {
+      exposed: !loopback,
+      hint: loopback ? 'HTTPS 监听本机回环' : 'HTTPS 监听网络地址，任务和设备接口需要认证',
+    };
+  }
   if (loopback) {
     return {
       exposed: false,
@@ -963,7 +970,7 @@ export async function startBoardService(opts = {}) {
     requireAuth(req, level);
   }
 
-  const server = http.createServer(async (req, res) => {
+  const handleRequest = async (req, res) => {
     const startedAt = Date.now();
     let pathname = '/';
     let method = 'GET';
@@ -971,7 +978,7 @@ export async function startBoardService(opts = {}) {
     let errorCode = null;
     let auditEntry = null;
     try {
-      const url = new URL(req.url ?? '/', `http://${host}:${port}`);
+      const url = new URL(req.url ?? '/', 'http://localhost');
       pathname = url.pathname.replace(/\/+$/, '') || '/';
       const params = Object.fromEntries(url.searchParams.entries());
       method = req.method ?? 'GET';
@@ -1143,7 +1150,7 @@ export async function startBoardService(opts = {}) {
         auditLogger.append(auditEntry);
       }
     }
-  });
+  };
 
   /**
    * 按权限级别校验密钥。
@@ -1187,7 +1194,9 @@ export async function startBoardService(opts = {}) {
     teamRegistry?.close();
   }
 
+  let server;
   try {
+    server = opts.tls ? https.createServer(opts.tls, handleRequest) : http.createServer(handleRequest);
     await new Promise((resolve, reject) => {
       server.once('error', reject);
       server.listen(port, host, () => {
@@ -1204,7 +1213,7 @@ export async function startBoardService(opts = {}) {
   const addr = server.address();
   const boundHost = typeof addr === 'object' && addr !== null ? String(addr.address) : host;
   const boundPort = typeof addr === 'object' && addr !== null ? addr.port : port;
-  const security = listenSecurity(boundHost);
+  const security = listenSecurity(boundHost, Boolean(opts.tls));
   listenState.host = boundHost;
   listenState.port = boundPort;
   listenState.exposed = security.exposed;
@@ -1310,6 +1319,7 @@ export async function startBoardService(opts = {}) {
     sweepBoard,
     port: boundPort,
     host: boundHost,
+    protocol: opts.tls ? 'https' : 'http',
     listen_host: boundHost,
     listen_host_configured: host,
     listen_exposed: security.exposed,

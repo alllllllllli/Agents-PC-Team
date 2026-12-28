@@ -1,10 +1,24 @@
 # Device connectivity and Sakura FRP
 
-Run coordination on a server or an always-on PC. Windows and Android connect to the same HTTPS origin. Sakura FRP can expose a local HTTPS reverse proxy through a TCP tunnel. Device pairing, account ownership and task authorization use the coordination service's credentials.
+Run coordination on a server or an always-on PC. Windows and Android connect to the same HTTPS origin. A Sakura FRP TCP tunnel can forward directly to the coordination service's HTTPS listener. Device pairing, account ownership and task authorization use the coordination service's credentials.
+
+## Start the HTTPS listener
+
+Provide a PEM certificate chain and its PEM private key. The leaf certificate must cover the public hostname used by both clients. Enter the owner token at a masked prompt in PowerShell 7.
+
+```powershell
+$env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInput
+$env:AGENTS_PC_TEAM_PORT = '8443'
+$env:AGENTS_PC_TEAM_TLS_CERT_FILE = 'F:\team-deployment\fullchain.pem'
+$env:AGENTS_PC_TEAM_TLS_KEY_FILE = 'F:\team-deployment\privkey.pem'
+npm --prefix services/coordination start
+```
+
+The listener defaults to `127.0.0.1`, so run the Sakura client on the same host. Both PEM files are required for HTTPS and are loaded at startup. Restart the service after replacing the files. A deployment with its own HTTPS reverse proxy can leave the two TLS settings unset and have the proxy forward to the service's loopback HTTP port, `13090` by default.
 
 ## Check a coordination endpoint
 
-The service starts on port 13090 by default. A reverse proxy can terminate TLS and forward requests to the service on loopback, with a Sakura TCP tunnel targeting the reverse proxy's TLS listener.
+Start the tunnel and check that its public HTTPS origin reaches coordination.
 
 ```powershell
 node services/connectivity/sakura.mjs probe --origin https://team.example.com:443
@@ -24,7 +38,7 @@ node services/connectivity/sakura.mjs tunnels
 Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
 ```
 
-To create a tunnel, set the environment variable again and use the node ID returned by `nodes`. The TCP example points to a reverse proxy listening at `127.0.0.1:8443`. Start the tunnel with the Sakura FRP client on that machine, then probe the public host and port over HTTPS.
+To create a tunnel, set the environment variable again and use the node ID returned by `nodes`. The TCP example targets the HTTPS listener at `127.0.0.1:8443`. Start the tunnel with the Sakura FRP client on that machine, then probe the public host and port over HTTPS.
 
 ```powershell
 node services/connectivity/sakura.mjs create --name agents-pc-team --type tcp --node 123 --local-port 8443

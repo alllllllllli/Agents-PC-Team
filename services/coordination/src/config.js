@@ -5,6 +5,16 @@ import { createDeviceTokenAuthenticator } from './device_auth.js';
 
 const DEFAULT_PORT = 13090;
 
+function configuredTlsFiles(env) {
+  const cert = env.AGENTS_PC_TEAM_TLS_CERT_FILE?.trim();
+  const key = env.AGENTS_PC_TEAM_TLS_KEY_FILE?.trim();
+  if (!cert && !key) return undefined;
+  if (!cert || !key) {
+    throw new Error('Set both AGENTS_PC_TEAM_TLS_CERT_FILE and AGENTS_PC_TEAM_TLS_KEY_FILE');
+  }
+  return { cert, key };
+}
+
 function configuredPort(value) {
   if (value === undefined || value.trim() === '') return DEFAULT_PORT;
   const port = Number(value);
@@ -41,6 +51,7 @@ export function serviceOptionsFromEnvironment(
   return {
     host: env.AGENTS_PC_TEAM_HOST?.trim() || '127.0.0.1',
     port: configuredPort(env.AGENTS_PC_TEAM_PORT),
+    tlsFiles: configuredTlsFiles(env),
     boardPath: path.join(dataDirectory, 'coordination', 'team.db'),
     token,
     readToken,

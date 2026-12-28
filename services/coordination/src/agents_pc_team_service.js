@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { createSecureContext } from 'node:tls';
 import { pathToFileURL } from 'node:url';
 
 import { serviceOptionsFromEnvironment } from './config.js';
@@ -16,13 +18,24 @@ function productLogger() {
 }
 
 export async function startAgentsPcTeamService(env = process.env, serviceOverrides = {}) {
-  const options = serviceOptionsFromEnvironment(env);
-  return startBoardService({ ...options, ...serviceOverrides, logger: productLogger() });
+  const { tlsFiles, ...options } = serviceOptionsFromEnvironment(env);
+  let tls;
+  if (tlsFiles) {
+    try {
+      const [cert, key] = await Promise.all([readFile(tlsFiles.cert), readFile(tlsFiles.key)]);
+      tls = { cert, key, minVersion: 'TLSv1.2' };
+      createSecureContext(tls);
+    } catch (error) {
+      throw new Error(`Cannot load coordination TLS certificate and key (${error.code ?? 'invalid PEM'})`);
+    }
+  }
+  return startBoardService({ ...options, ...serviceOverrides, tls, logger: productLogger() });
 }
 
 async function run() {
   const service = await startAgentsPcTeamService();
-  console.log(`[Agents-PC Team] coordination service listening at http://${service.host}:${service.port}`);
+  const host = service.host.includes(':') ? `[${service.host}]` : service.host;
+  console.log(`[Agents-PC Team] coordination service listening at ${service.protocol}://${host}:${service.port}`);
   console.log(`[Agents-PC Team] task database at ${service.board.dbPath}`);
 
   let closing = false;
