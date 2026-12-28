@@ -36,11 +36,12 @@ export function createSakuraClient(apiToken, send = requestJson) {
 
   async function call(path, body) {
     const method = body === undefined ? 'GET' : 'POST';
-    return send(new URL(path, apiBase), { method, token, body });
+    const result = await send(new URL(path, apiBase), { method, token, body });
+    return body === undefined ? result : safeOutput(result);
   }
 
   function safeOutput(result) {
-    if (JSON.stringify(result).includes(token)) {
+    if (result != null && JSON.stringify(result).includes(token)) {
       throw new Error('Sakura FRP response contains authentication material');
     }
     return result;

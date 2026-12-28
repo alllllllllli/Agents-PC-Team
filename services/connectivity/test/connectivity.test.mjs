@@ -52,6 +52,7 @@ test('invalid Sakura inputs fail before a request and echoed credentials stay ou
   assert.throws(() => client.deleteTunnel({ id: 0 }), /Tunnel ID/);
   const echo = createSakuraClient(apiToken, async () => ({ name: apiToken }));
   await assert.rejects(echo.account(), /^Error: Sakura FRP response contains authentication material$/);
+  await assert.rejects(echo.deleteTunnel({ id: 9 }), /^Error: Sakura FRP response contains authentication material$/);
   const invalid = createSakuraClient(apiToken, async () => [false]);
   await assert.rejects(invalid.tunnels(), /Invalid Sakura FRP tunnel response/);
 });
