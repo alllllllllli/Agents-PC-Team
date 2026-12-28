@@ -1,17 +1,37 @@
 # Device connectivity and Sakura FRP
 
-## Service reachability
+Run coordination on a server or an always-on PC. Windows and Android connect to the same HTTPS origin. Sakura FRP can expose a local HTTPS reverse proxy through a TCP tunnel. Device pairing, account ownership and task authorization use the coordination service's credentials.
 
-The control plane runs on a server or an always-on team device. Windows and Android clients reach it through a configured public endpoint. Sakura FRP can provide the TCP tunnel that forwards this endpoint to the control-plane listener. Device identity, account ownership, task authorization, and service authentication stay inside the product protocol.
+## Check a coordination endpoint
 
-The existing mesh transport reference models FRP as a configured public `host:port` target. A remote-side `frpc` process maintains the tunnel. Transport startup validates the target and reports its configured state. Service-level health checks determine reachability and authentication outcomes.
+The service starts on port 13090 by default. A reverse proxy can terminate TLS and forward requests to the service on loopback, with a Sakura TCP tunnel targeting the reverse proxy's TLS listener.
 
-## Sakura account management
+```powershell
+node services/connectivity/sakura.mjs probe --origin https://team.example.com:443
+```
 
-The SakuraFrp-enabled dsh-Go fork contains a v4 API client. It uses `https://api.natfrp.com/v4/` with Bearer authentication and has account, node, and tunnel operations, including create, edit, migrate, and delete. The state layer stores the API token through a secure-secret-store interface.
+The probe requires a successful HTTPS response from `/health` with the service name `Agents-PC Team coordination`. For a deployment that uses a private CA, pass its PEM certificate with `--ca-file`. Certificate and hostname verification remain enabled. The Windows and Android clients need to trust the same endpoint certificate chain when pairing.
 
-Agents-PC Team will keep Sakura account management behind a transport-provider interface. A local client-side credential store supplies the API token to the Sakura API adapter. The task service receives only the configured tunnel endpoint and product device credentials. Logs and task records never contain the Sakura API token.
+## Manage a Sakura tunnel
 
-## Verification boundary
+Run these commands on the machine where you administer Sakura FRP. The API token is read from the command's process environment. For example, in PowerShell 7 enter the token at a masked prompt.
 
-The Sakura-enabled dsh-Go reference is the `codex/sakura-frp-relay` branch at commit `9d4a3379fa1aac9875b070ac6a5143d9f081dc87`. Its working tree has user changes, and it was reviewed read-only. The source FRP transport's existing lifecycle and target-validation tests should accompany the adapter when imported. The C++ client currently has no Sakura settings page, secure credential store, FRP client, or control-plane endpoint configuration. Those capabilities remain pending implementation and device-level validation.
+```powershell
+$env:AGENTS_PC_TEAM_SAKURA_API_TOKEN = Read-Host 'Sakura FRP API token' -MaskInput
+node services/connectivity/sakura.mjs account
+node services/connectivity/sakura.mjs nodes
+node services/connectivity/sakura.mjs tunnels
+Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
+```
+
+To create a tunnel, set the environment variable again and use the node ID returned by `nodes`. The TCP example points to a reverse proxy listening at `127.0.0.1:8443`. Start the tunnel with the Sakura FRP client on that machine, then probe the public host and port over HTTPS.
+
+```powershell
+node services/connectivity/sakura.mjs create --name agents-pc-team --type tcp --node 123 --local-port 8443
+node services/connectivity/sakura.mjs tunnels
+node services/connectivity/sakura.mjs edit --id 456 --note 'Agents-PC Team coordination'
+node services/connectivity/sakura.mjs --help
+Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
+```
+
+The adapter follows the Sakura v4 client in the dsh-Go fork, branch `codex/sakura-frp-relay`, commit `9d4a3379fa1aac9875b070ac6a5143d9f081dc87`. Local tests cover the API request shapes and coordination probe. Live verification requires a Sakura tunnel pointing to an Agents-PC Team deployment.
