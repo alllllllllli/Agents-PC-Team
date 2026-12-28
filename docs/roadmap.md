@@ -42,12 +42,12 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 - Pairing, roster presence, and credential restoration after a client restart were verified in the Windows native UI and Android emulator. The Windows team page also issued a one-time pairing code and created the lead and a device-bound fixed member.
 - The Windows task detail can reassign a task after the old worker's lease expires. The same task moves to the new device queue.
 - Exercise disconnect, reconnect, lease expiry, retry, and reassignment behavior.
-- Present a customer-service chat entry, a lead-agent task view, and a team graph with member ancestry, device, task, and presence.
+- The Qt client has customer intake, a lead-agent task view, and a team tree with member ancestry, device, task, and presence. The coordinator can run continuously to clarify new requests, dispatch to available members, review evidence, and publish results. See [Customer intake](customer-intake.md).
 
 ## Milestone 5: Runtime adapters, temporary subagents, and shared memory
 
 - Temporary subagents have bounded execution leases and parent-child lineage. A fixed member can dispatch them, review their evidence, and submit its parent result to the lead. The local OpenCode worker has completed that flow. See [Temporary subagents](temporary-subagents.md).
-- Connect shared-memory references through the memory boundary.
+- Task owners can grant individual OpenViking documents through the assignment API. Fixed members may delegate a subset to temporary subagents, and the service enforces the current execution lease. A paired worker retrieved a live document. Grant selection in Qt and by the automatic coordinator remains open. See [OpenViking task references](shared-memory.md).
 - Display subagent ownership and progress in the same team view.
 - Add Codex, OpenCode, DeepSeek Harness, and WorkBuddy source adapters as their local or supported APIs are confirmed.
 
@@ -56,7 +56,7 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 - Finish module-level migration and remove duplicate representations where compatibility permits.
 - The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. Verify upgrade and recovery against the live deployment.
 - Publish a product-level quick start and contribution guide.
-- Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. Local tests and the coordination service behind a local HTTPS proxy passed. Verify a live Sakura endpoint from Windows and Android.
+- Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. The service can terminate HTTPS directly. Local verification covered certificate validation, device pairing, and heartbeat. Verify a dedicated Sakura endpoint from Windows and Android.
 - Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
 
 ## Completion criteria for implementation milestones
