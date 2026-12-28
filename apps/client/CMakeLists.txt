@@ -23,8 +23,20 @@ target_link_libraries(agents_pc_team_client PRIVATE
 )
 
 if(ANDROID)
+    set(android_openssl_dir "${OPENSSL_ROOT_DIR}/${CMAKE_ANDROID_ARCH_ABI}")
+    if(NOT EXISTS "${android_openssl_dir}/libcrypto_3.so")
+        set(android_openssl_dir "${OPENSSL_ROOT_DIR}")
+    endif()
+    if(NOT OPENSSL_ROOT_DIR OR
+        NOT EXISTS "${android_openssl_dir}/libcrypto_3.so" OR
+        NOT EXISTS "${android_openssl_dir}/libssl_3.so")
+        message(FATAL_ERROR
+            "Set OPENSSL_ROOT_DIR to the Android OpenSSL 3 library directory for "
+            "${CMAKE_ANDROID_ARCH_ABI}. Both libcrypto_3.so and libssl_3.so are required for HTTPS.")
+    endif()
     set_target_properties(agents_pc_team_client PROPERTIES
-        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
+        QT_ANDROID_EXTRA_LIBS "${android_openssl_dir}/libcrypto_3.so;${android_openssl_dir}/libssl_3.so")
 endif()
 
 if(WIN32)

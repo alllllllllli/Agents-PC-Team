@@ -87,9 +87,11 @@ $cmake = 'F:\tools\cmake\4.5.2\bin\cmake.exe'
 & $cmake --build --preset windows-debug --parallel 4
 & (Join-Path (Split-Path -Parent $cmake) 'ctest.exe') --preset windows-debug
 
-& $cmake --preset android-arm64-debug
+& $cmake --preset android-arm64-debug -DOPENSSL_ROOT_DIR=F:/android-openssl/ssl_3
 & $cmake --build --preset android-arm64-debug --parallel 4
 ```
+
+For Android, point `OPENSSL_ROOT_DIR` at the directory containing the Qt-compatible OpenSSL 3 shared libraries for your target ABI, or its parent directory with an `arm64-v8a` subdirectory. The APK packages `libcrypto_3.so` and `libssl_3.so` for Qt Network HTTPS support. Use artifact builds from a maintained OpenSSL release. [Qt OpenSSL deployment for Android](https://doc.qt.io/qt-6/android-openssl-support.html)
 
 The preset definitions live in [CMakePresets.json](CMakePresets.json). The Android Debug APK is written to `build/android-arm64-debug/apps/client/android-build/build/outputs/apk/debug/android-build-debug.apk`. If Gradle's distribution download times out on a new machine, change the generated wrapper's `distributionUrl` to a reachable Gradle mirror and keep its `distributionSha256Sum` intact. The task page keeps the service URL in application settings and holds the read token in memory for the current process.
 
