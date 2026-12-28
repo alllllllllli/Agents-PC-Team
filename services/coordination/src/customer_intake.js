@@ -45,6 +45,20 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   const listRequests = db.prepare(`${requestProjection}
     WHERE r.account_id = ? AND r.sequence < ? ORDER BY r.sequence DESC LIMIT ?
   `);
+  const listCoordinationQueue = db.prepare(`
+    SELECT r.sequence, r.request_id, r.task_id, a.state AS task_state, a.evidence_id,
+      (SELECT clarification_id FROM product_customer_clarification
+        WHERE request_sequence = r.sequence ORDER BY position DESC LIMIT 1) AS clarification_id
+    FROM product_customer_request r
+    LEFT JOIN product_task_assignment a ON a.task_id = r.task_id
+    LEFT JOIN task t ON t.task_id = a.task_id
+    WHERE r.account_id = ? AND r.sequence > ? AND r.reply IS NULL AND (
+      (r.task_id IS NULL AND NOT EXISTS (SELECT 1 FROM product_customer_clarification
+        WHERE request_sequence = r.sequence AND answer IS NULL))
+      OR (a.state IN ('review', 'accepted') AND t.lifecycle <> 'canceled')
+    )
+    ORDER BY r.sequence LIMIT ?
+  `);
   const insertRequest = db.prepare(`
     INSERT INTO product_customer_request (account_id, request_id, message, created_at)
     VALUES (?, ?, ?, ?) ON CONFLICT (account_id, request_id) DO NOTHING
@@ -129,6 +143,20 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
         && body.expected_clarification_id !== (latest?.clarification_id ?? null)) {
       throw new TeamError('CONFLICT', 'Clarifications changed since this request was read');
     }
+  }
+
+  function coordinationQueue(params) {
+    const rawCursor = params.cursor ?? '0';
+    const cursor = Number(rawCursor);
+    if (!/^\d+$/.test(rawCursor) || !Number.isSafeInteger(cursor)) {
+      throw new TeamError('INVALID_FIELD', 'cursor must be a nonnegative integer');
+    }
+    const rows = listCoordinationQueue.all(accountId, cursor, PAGE_SIZE + 1);
+    const visible = rows.slice(0, PAGE_SIZE);
+    return {
+      requests: visible.map(({ sequence, ...candidate }) => candidate),
+      next_cursor: rows.length > PAGE_SIZE ? visible.at(-1).sequence : null,
+    };
   }
 
   function submit(identity, body) {
@@ -239,6 +267,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       return { request: customerView(readRequest(params.request_id)) };
     } },
     'GET /team/requests': { auth: 'owner', handle: ({ params }) => list(params, ownerView) },
+    'GET /team/requests/queue': { auth: 'owner', handle: ({ params }) => coordinationQueue(params) },
     'GET /team/requests/detail': { auth: 'owner', handle: ({ params }) => ({
       request: ownerView(readRequest(params.request_id)),
     }) },
