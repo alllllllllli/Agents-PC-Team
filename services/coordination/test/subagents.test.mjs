@@ -181,4 +181,42 @@ test('fixed members create, inspect, and review subagents within one parent atte
   assert.equal(failure.task_id, invalidReview.task_id);
   assert.equal(service.board.getTask(invalidChildId).lifecycle, 'canceled');
   assert.equal((await owner(`/team/tasks/detail?task_id=${invalidReview.task_id}`)).evidence.outcome, 'fail');
+
+  const { assignment: rivalParent } = await owner('/team/tasks/assign', {
+    request_id: 'concurrent-worker', agent_id: 'member', title: 'Review an existing child execution', runtime: 'codex',
+  });
+  const competingClaim = Promise.withResolvers();
+  const finishCompetingChild = Promise.withResolvers();
+  let competingWorker;
+  let rivalChildId;
+  const racingApi = async (route, body) => {
+    const result = await memberApi(route, body);
+    if (route === '/worker/subagents/create') {
+      rivalChildId = result.assignment.task_id;
+      competingWorker = runAssignedTask({ request: memberApi, runtime: 'codex', execute: async ({ assignment }) => {
+        assert.equal(assignment.task_id, rivalChildId);
+        competingClaim.resolve();
+        await finishCompetingChild.promise;
+        return { outcome: 'pass', evidence: 'The other worker returned 42.' };
+      } });
+      await Promise.race([competingClaim.promise, competingWorker]);
+    }
+    if (route === '/worker/subagents/list' && result.assignments[0].assignment.state === 'running') {
+      finishCompetingChild.resolve();
+    }
+    return result;
+  };
+  const raceResult = await runAssignedTask({ request: racingApi, runtime: 'codex', delegate: true,
+    execute: async ({ assignment, instructions }) => {
+      assert.equal(assignment.task_id, rivalParent.task_id);
+      if (!rivalChildId) return memberResult({ delegate: subtaskSpecs.slice(0, 1) });
+      assert.match(instructions, /other worker returned 42/);
+      return memberResult({ reviews: [{ task_id: rivalChildId, decision: 'accept', note: 'Verified the shared result' }],
+        outcome: 'pass', evidence: 'Reviewed 42.' });
+    },
+  });
+  assert.equal((await competingWorker).task_id, rivalChildId);
+  assert.equal(service.board.getTask(rivalChildId).lifecycle, 'done');
+  assert.equal(raceResult.state, 'review');
+  assert.equal((await owner(`/team/tasks/detail?task_id=${rivalParent.task_id}`)).evidence.outcome, 'pass');
 });

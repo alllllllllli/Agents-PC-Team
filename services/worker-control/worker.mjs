@@ -89,11 +89,12 @@ export async function runAssignedTask({ request, runtime, execute, delegate = fa
   const { assignments } = await request('/worker/tasks');
   const candidate = assignments.find((item) => item.runtime === runtime);
   if (!candidate) return null;
-  return runTask({ request, candidate, execute, delegate, onWarning });
+  const claim = await request('/worker/tasks/claim', { task_id: candidate.task_id });
+  return runTask({ request, claim, execute, delegate, onWarning });
 }
 
-async function runTask({ request, candidate, execute, delegate, onWarning, parentSignal }) {
-  const claim = await request('/worker/tasks/claim', { task_id: candidate.task_id });
+async function runTask({ request, claim, execute, delegate, onWarning, parentSignal }) {
+  const candidate = claim.assignment;
   const action = { task_id: candidate.task_id, attempt: claim.attempt };
   const presence = candidate.parent_task_id
     ? {} : { agent_id: candidate.agent_id, status: 'working', current_task_id: candidate.task_id };
@@ -120,7 +121,7 @@ async function runTask({ request, candidate, execute, delegate, onWarning, paren
       result = delegate && !claim.assignment.parent_task_id
         ? await runMemberWithSubagents({
           ...input, request, attempt: claim.attempt, execute,
-          runChild: (child, parentSignal) => runTask({ request, candidate: child, execute, onWarning, parentSignal }),
+          runChild: (childClaim, parentSignal) => runTask({ request, claim: childClaim, execute, onWarning, parentSignal }),
         })
         : await execute(input);
     } catch (error) {

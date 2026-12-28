@@ -1,3 +1,5 @@
+import { setTimeout as delay } from 'node:timers/promises';
+
 const MAX_SUBAGENTS = 4;
 const MAX_MEMBER_EVIDENCE_BYTES = 80_000;
 const MAX_REVIEW_CONTENT_CHARS = 4000;
@@ -33,6 +35,28 @@ function reviewInput(child) {
   };
 }
 
+async function executeChild({ child, scope, request, runChild, signal }) {
+  while (true) {
+    signal.throwIfAborted();
+    let claim;
+    try {
+      claim = await request('/worker/tasks/claim', { task_id: child.task_id });
+    } catch (error) {
+      if (error.status !== 409) throw error;
+      const { assignments } = await request('/worker/subagents/list', scope);
+      const current = assignments.find((item) => item.assignment.task_id === child.task_id)?.assignment;
+      if (!current || current.task.lifecycle === 'canceled') throw error;
+      if (current.state === 'review' || current.state === 'accepted') return;
+      if (current.state !== 'running' && current.state !== 'assigned') throw error;
+      await delay(1000, undefined, { signal });
+      continue;
+    }
+    signal.throwIfAborted();
+    await runChild(claim, signal);
+    return;
+  }
+}
+
 export async function runMemberWithSubagents({ assignment, request, attempt, execute, runChild, signal }) {
   const first = await execute({ assignment, signal, instructions: offer });
   if (first.outcome !== 'pass') return first;
@@ -50,7 +74,7 @@ export async function runMemberWithSubagents({ assignment, request, attempt, exe
       const child = await request('/worker/subagents/create', { ...scope, ...spec });
       children.push(child.assignment);
     }
-    const executions = await Promise.allSettled(children.map((child) => runChild(child, signal)));
+    const executions = await Promise.allSettled(children.map((child) => executeChild({ child, scope, request, runChild, signal })));
     signal.throwIfAborted();
     if (executions.some((execution) => execution.status === 'rejected')) throw new Error('Delegated execution did not finish');
     const { assignments } = await request('/worker/subagents/list', scope);
