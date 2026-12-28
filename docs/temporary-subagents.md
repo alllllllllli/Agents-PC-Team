@@ -23,4 +23,4 @@ The device can poll, claim, renew, and submit child work through the normal `/wo
 
 Run `node --test test/subagents.test.mjs` from `services/coordination` to check pairing, lease fencing, restart persistence, roster state, evidence review, and concurrent worker execution.
 
-A local run with the installed OpenCode CLI verified the full path. A member delegated an independent arithmetic check, reviewed and accepted the child's evidence, and submitted its parent evidence. The lead accepted the parent task. The repeatable service test exercises parallel delegation with a test runtime.
+Local runs with the installed Codex and OpenCode CLIs verified the full path. In each run, a member delegated an independent arithmetic check, reviewed and accepted the child's evidence, and submitted its parent evidence. The lead accepted the parent task. The repeatable service test exercises parallel delegation with a test runtime.
