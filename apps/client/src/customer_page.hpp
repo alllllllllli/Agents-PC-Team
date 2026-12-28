@@ -30,6 +30,8 @@ private:
     void read_requests(bool append, const QString& success_message = {});
     QWidget* request_card(const QJsonObject& request);
     void submit_request();
+    void ask_clarification(const QString& request_id, qsizetype previous_rounds);
+    void answer_clarification(const QString& request_id, const QString& clarification_id);
     void link_request(const QString& request_id);
     void relay_result(const QString& request_id);
     void send_request(const QString& path, QJsonObject body, const QString& success_message,

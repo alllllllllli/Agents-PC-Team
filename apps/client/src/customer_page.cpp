@@ -22,6 +22,9 @@
 
 namespace {
 
+constexpr qsizetype max_clarifications = 8;
+constexpr qsizetype max_clarification_length = 2000;
+
 QNetworkRequest customer_request(QUrl service, const QString& path, const QByteArray& token,
                                  bool owner, qint64 cursor = 0) {
     service.setPath(path);
@@ -51,6 +54,7 @@ QString reply_error(QNetworkReply& reply, const QJsonObject& object) {
 
 QString request_status(const QString& state) {
     if (state == "received") return "已收件";
+    if (state == "needs_clarification") return "等待补充信息";
     if (state == "in_progress") return "处理中";
     if (state == "completed") return "已收到结果";
     if (state == "canceled") return "已取消";
@@ -63,6 +67,23 @@ QLabel* text_label(const QString& text, QWidget* parent) {
     label->setWordWrap(true);
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return label;
+}
+
+QString pending_id_key(const QString& group, const QJsonObject& fingerprint) {
+    const auto hash = QCryptographicHash::hash(QJsonDocument(fingerprint).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex();
+    return "coordination/" + group + '/' + QString::fromLatin1(hash);
+}
+
+QString load_or_create_pending_id(const QString& key) {
+    QSettings settings;
+    const auto existing = settings.value(key).toString();
+    if (!existing.isEmpty()) return existing;
+
+    const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
+    settings.setValue(key, id);
+    settings.sync();
+    return settings.status() == QSettings::NoError ? id : QString{};
 }
 
 }  // namespace
@@ -211,23 +232,51 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
     card->setObjectName("taskCard");
     auto* layout = new QVBoxLayout(card);
     const auto date = QDateTime::fromMSecsSinceEpoch(request.value("created_at").toInteger()).toLocalTime();
-    auto* state = text_label(QString("%1 · %2").arg(request_status(request.value("status").toString()),
+    const auto status = request.value("status").toString();
+    auto* state = text_label(QString("%1 · %2").arg(request_status(status),
         date.toString("yyyy-MM-dd HH:mm")), card);
     state->setObjectName("cardTitle");
     layout->addWidget(state);
-    layout->addWidget(text_label(request.value("message").toString(), card));
+    const auto message = request.value("message").toString();
+    const auto request_id = request.value("request_id").toString();
+    layout->addWidget(text_label(message, card));
+    const auto rounds = request.value("clarifications").toArray();
+    QString clarification_context;
+    QString pending_clarification_id;
+    for (const auto& entry : rounds) {
+        const auto round = entry.toObject();
+        const auto question = round.value("question").toString();
+        const auto answer = round.value("answer").toString();
+        if (question.isEmpty()) continue;
+        const auto question_line = "补充问题：" + question;
+        layout->addWidget(text_label(question_line, card));
+        if (!answer.isEmpty()) {
+            const auto answer_line = "需求方回复：" + answer;
+            layout->addWidget(text_label(answer_line, card));
+            clarification_context += "\n\n" + question_line + '\n' + answer_line;
+        } else if (round.value("answer").isNull()) {
+            pending_clarification_id = round.value("clarification_id").toString();
+        }
+    }
     const auto result = request.value("result").toString();
     if (!result.isEmpty()) layout->addWidget(text_label("客服回复\n" + result, card));
 
     if (owner_mode_) {
-        const auto request_id = request.value("request_id").toString();
         const auto task = request.value("task_id").toString();
         if (!task.isEmpty()) layout->addWidget(text_label("关联任务：" + task, card));
-        if (task.isEmpty() && !request_id.isEmpty()) {
-            const auto message = request.value("message").toString();
+        if (task.isEmpty() && !request_id.isEmpty() && status == "received") {
+            if (rounds.size() < max_clarifications) {
+                auto* ask = new QPushButton("请需求方补充…", card);
+                connect(ask, &QPushButton::clicked, this, [this, request_id, previous_rounds = rounds.size()] {
+                    ask_clarification(request_id, previous_rounds);
+                });
+                layout->addWidget(ask, 0, Qt::AlignLeft);
+            }
+            const auto task_brief = message.size() + clarification_context.size() <= 4000
+                ? message + clarification_context : message;
             auto* dispatch = new QPushButton("派发此需求…", card);
-            connect(dispatch, &QPushButton::clicked, this, [this, request_id, message] {
-                if (!active_reply_ && owner_mode_) dispatch_(request_id, message);
+            connect(dispatch, &QPushButton::clicked, this, [this, request_id, task_brief] {
+                if (!active_reply_ && owner_mode_) dispatch_(request_id, task_brief);
             });
             layout->addWidget(dispatch, 0, Qt::AlignLeft);
             auto* link = new QPushButton("关联已派发任务…", card);
@@ -239,6 +288,12 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
             connect(relay, &QPushButton::clicked, this, [this, request_id] { relay_result(request_id); });
             layout->addWidget(relay, 0, Qt::AlignLeft);
         }
+    } else if (status == "needs_clarification" && !request_id.isEmpty() && !pending_clarification_id.isEmpty()) {
+        auto* answer = new QPushButton("回复补充问题…", card);
+        connect(answer, &QPushButton::clicked, this, [this, request_id, pending_clarification_id] {
+            answer_clarification(request_id, pending_clarification_id);
+        });
+        layout->addWidget(answer, 0, Qt::AlignLeft);
     }
     return card;
 }
@@ -254,21 +309,49 @@ void CustomerPage::submit_request() {
         return;
     }
     const QJsonObject fingerprint{{"service", service_.toString()}, {"account", account_}, {"message", message}};
-    const auto hash = QCryptographicHash::hash(QJsonDocument(fingerprint).toJson(QJsonDocument::Compact),
-        QCryptographicHash::Sha256).toHex();
-    const auto key = "coordination/pendingRequest/" + QString::fromLatin1(hash);
-    QSettings settings;
-    auto request_id = settings.value(key).toString();
+    const auto key = pending_id_key("pendingRequest", fingerprint);
+    const auto request_id = load_or_create_pending_id(key);
     if (request_id.isEmpty()) {
-        request_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-        settings.setValue(key, request_id);
-        settings.sync();
-        if (settings.status() != QSettings::NoError) {
-            set_status("无法保存此需求的重试编号。", true);
-            return;
-        }
+        set_status("无法保存此需求的重试编号。", true);
+        return;
     }
     send_request("/customer/requests", {{"request_id", request_id}, {"message", message}}, "需求已提交。", key);
+}
+
+void CustomerPage::ask_clarification(const QString& request_id, qsizetype previous_rounds) {
+    if (active_reply_ || !owner_mode_ || owner_token_.isEmpty()) return;
+    bool confirmed = false;
+    const auto question = QInputDialog::getMultiLineText(this, "请需求方补充", "需要需求方补充哪些信息？",
+        {}, &confirmed).trimmed();
+    if (!confirmed) return;
+    if (question.isEmpty() || question.size() > max_clarification_length) {
+        set_status("补充问题须为 1 到 2000 字。", true);
+        return;
+    }
+    const QJsonObject fingerprint{{"service", service_.toString()}, {"request_id", request_id},
+                                  {"previous_rounds", previous_rounds}, {"question", question}};
+    const auto key = pending_id_key("pendingClarification", fingerprint);
+    const auto clarification_id = load_or_create_pending_id(key);
+    if (clarification_id.isEmpty()) {
+        set_status("无法保存此补充问题的重试编号。", true);
+        return;
+    }
+    send_request("/team/requests/clarify", {{"request_id", request_id}, {"clarification_id", clarification_id},
+                 {"question", question}}, "已请需求方补充信息。", key);
+}
+
+void CustomerPage::answer_clarification(const QString& request_id, const QString& clarification_id) {
+    if (active_reply_ || owner_mode_ || device_token_.isEmpty()) return;
+    bool confirmed = false;
+    const auto answer = QInputDialog::getMultiLineText(this, "回复补充问题", "填写补充信息",
+        {}, &confirmed).trimmed();
+    if (!confirmed) return;
+    if (answer.isEmpty() || answer.size() > max_clarification_length) {
+        set_status("补充信息须为 1 到 2000 字。", true);
+        return;
+    }
+    send_request("/customer/requests/answer", {{"request_id", request_id}, {"clarification_id", clarification_id},
+                 {"answer", answer}}, "补充信息已发送。");
 }
 
 void CustomerPage::link_request(const QString& request_id) {
