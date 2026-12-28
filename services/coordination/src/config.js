@@ -44,6 +44,7 @@ export function serviceOptionsFromEnvironment(
     boardPath: path.join(dataDirectory, 'coordination', 'team.db'),
     token,
     readToken,
+    teamOwnerAccountId: env.AGENTS_PC_TEAM_OWNER_ACCOUNT_ID?.trim() || 'owner',
     sessionIndexAuthenticator: createDeviceTokenAuthenticator(
       env.AGENTS_PC_TEAM_DEVICE_CREDENTIALS,
     ),

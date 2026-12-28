@@ -18,6 +18,7 @@ const serviceTestFiles = [
   'test/peer_probe.test.mjs',
   'test/store.test.mjs',
   'test/session_index_sync.test.mjs',
+  'test/team_registry.test.mjs',
   'test/v4_evidence_review.test.mjs',
   'test/v4_health_schema.test.mjs',
   'test/v4_lease_identity.test.mjs',

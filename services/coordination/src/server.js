@@ -28,6 +28,7 @@ import { DEFAULT_BLOB_RETENTION_MS } from './backend.js';
 import { describeErrorCode, TeamError } from './domain.js';
 import { SessionIndexStore, validateSessionIndexIdentity } from './session_index_store.js';
 import { Board } from './store.js';
+import { TeamRegistry } from './team_registry.js';
 
 export const BOARD_SERVICE_VERSION = '1.0.0';
 
@@ -127,7 +128,8 @@ function clientIp(req) {
  * 无法反推出密钥。没有密钥的请求归到 anon 桶（按 IP 区分）。
  */
 function callerKey(req, routeKey) {
-  const tokenHeader = SESSION_INDEX_ROUTES.has(routeKey)
+  if (routeKey === 'POST /devices/pair') return 'pair|' + clientIp(req);
+  const tokenHeader = SESSION_INDEX_ROUTES.has(routeKey) || TEAM_DEVICE_ROUTES.has(routeKey)
     ? 'x-team-device-token'
     : 'x-team-token';
   const raw = req.headers[tokenHeader];
@@ -220,8 +222,8 @@ function readBody(req, limit) {
   });
 }
 
-async function readJson(req) {
-  const raw = await readBody(req, MAX_BODY_BYTES);
+async function readJson(req, limit = MAX_BODY_BYTES) {
+  const raw = await readBody(req, limit);
   if (raw.length === 0) return {};
   try {
     return JSON.parse(raw.toString('utf8'));
@@ -769,6 +771,13 @@ const SESSION_INDEX_ROUTES = new Set([
   'POST /session-index/sync',
 ]);
 
+const TEAM_DEVICE_ROUTES = new Set(['GET /team/roster', 'POST /devices/heartbeat']);
+const TEAM_OWNER_ROUTES = new Set([
+  'POST /devices/pair-code',
+  'POST /devices/revoke',
+  'POST /team/agents/upsert',
+]);
+
 /**
  * blob 相关的三个路由不走 JSON 路由表（二进制 / 独立响应头），但鉴权级别与审计
  * 仍要和普通路由一致。集中在这里，是为了让「这条请求算不算状态变更」只有一个判据。
@@ -788,7 +797,7 @@ const BLOB_ROUTES = new Set(['POST /blob/put', 'GET /blob/get', 'GET /blob/stat'
  */
 function requiredAuthLevel(method, pathname) {
   const key = `${method} ${pathname}`;
-  if (key === 'GET /health') return 'none';
+  if (key === 'GET /health' || key === 'POST /devices/pair' || TEAM_DEVICE_ROUTES.has(key)) return 'none';
   if (READ_ONLY_ROUTES.has(key)) return 'read';
   return 'write';
 }
@@ -816,6 +825,7 @@ function needsAuth(method, pathname) {
  *
  * @param {{boardPath?:string, host?:string, port?:number, token?:string, board?:Board, logger?:object,
  *   sessionIndexStore?:SessionIndexStore, sessionIndexAuthenticator?:(req:import('node:http').IncomingMessage)=>object|Promise<object>,
+ *   teamOwnerAccountId?:string, teamRegistryClock?:()=>number,
  *   blobGc?:boolean, blobRetentionMs?:number, audit?:boolean, auditDir?:string|null,
  *   rateLimit?:number|false, rateLimitWindowMs?:number, allowUnverifiedAdoption?:boolean}} opts
  */
@@ -833,11 +843,31 @@ export async function startBoardService(opts = {}) {
   const token = writeToken; // 兼容旧引用
   const board = opts.board ?? new Board(opts.boardPath);
   const log = opts.logger ?? console;
-  const sessionIndexAuthenticator = opts.sessionIndexAuthenticator;
-  const ownsSessionIndexStore = opts.sessionIndexStore === undefined && typeof sessionIndexAuthenticator === 'function';
-  const sessionIndexStore = opts.sessionIndexStore ?? (
-    ownsSessionIndexStore ? new SessionIndexStore(`${board.dbPath}.session-index.sqlite`) : null
-  );
+  let teamRegistry = null;
+  let sessionIndexStore;
+  const configuredDeviceAuthenticator = opts.sessionIndexAuthenticator;
+  const ownsSessionIndexStore = opts.sessionIndexStore === undefined
+    && (typeof configuredDeviceAuthenticator === 'function' || opts.teamOwnerAccountId !== undefined);
+  try {
+    if (opts.teamOwnerAccountId !== undefined) {
+      teamRegistry = new TeamRegistry(board.dbPath + '.team.sqlite', {
+        accountId: opts.teamOwnerAccountId,
+        now: opts.teamRegistryClock,
+      });
+    }
+    sessionIndexStore = opts.sessionIndexStore ?? (
+      ownsSessionIndexStore ? new SessionIndexStore(board.dbPath + '.session-index.sqlite') : null
+    );
+  } catch (error) {
+    teamRegistry?.close();
+    if (opts.board === undefined) board.close();
+    throw error;
+  }
+
+  async function authenticateDevice(req) {
+    const identity = teamRegistry?.authenticate(req) ?? await configuredDeviceAuthenticator?.(req);
+    return validateSessionIndexIdentity(identity);
+  }
 
   // ── blob GC 配置：默认启用、保留 7 天；可关 ──
   const gcDisabled = opts.blobGc === false || isOffValue(process.env.DSH_TEAM_BOARD_BLOB_GC);
@@ -880,6 +910,7 @@ export async function startBoardService(opts = {}) {
     windowMs: Number.isFinite(rlWindowMs) && rlWindowMs > 0 ? Math.floor(rlWindowMs) : DEFAULT_RATE_WINDOW_MS,
   };
   const limiter = createRateLimiter({ enabled: rateCfg.enabled, limit: rateCfg.limit, windowMs: rateCfg.windowMs });
+  const pairingLimiter = createRateLimiter({ enabled: true, limit: 12, windowMs: 60_000 });
 
   // ── 0.4：未验证收养策略 ──
   // 默认关：跨机/身份缺失时，板服务没有资格断言"远端那个进程死了"，只能如实标 unverified。
@@ -934,12 +965,16 @@ export async function startBoardService(opts = {}) {
       const params = Object.fromEntries(url.searchParams.entries());
       method = req.method ?? 'GET';
       const routeKey = `${method} ${pathname}`;
-      const knownRoute = BLOB_ROUTES.has(routeKey) || SESSION_INDEX_ROUTES.has(routeKey) || routes[routeKey] !== undefined;
+      const isPairingRoute = routeKey === 'POST /devices/pair';
+      const isTeamRoute = teamRegistry !== null
+        && (isPairingRoute || TEAM_OWNER_ROUTES.has(routeKey) || TEAM_DEVICE_ROUTES.has(routeKey));
+      const knownRoute = isTeamRoute || BLOB_ROUTES.has(routeKey) || SESSION_INDEX_ROUTES.has(routeKey)
+        || routes[routeKey] !== undefined;
 
       // ── 限流（按调用方）──
       // GET /health 豁免：看门狗靠它判断服务存活，把探活限流掉会把"活着"误报成"死了"。
       if (knownRoute && routeKey !== 'GET /health') {
-        const limited = limiter.check(callerKey(req, routeKey), startedAt);
+        const limited = (isPairingRoute ? pairingLimiter : limiter).check(callerKey(req, routeKey), startedAt);
         if (limited !== null) {
           const err = new TeamError(
             'RATE_LIMITED',
@@ -1000,13 +1035,35 @@ export async function startBoardService(opts = {}) {
         return sendJson(res, 200, { ok: true, ...st });
       }
 
+      if (isTeamRoute) {
+        requireAuthIfNeeded(req, method, pathname);
+        let result;
+        if (isPairingRoute) {
+          result = teamRegistry.pair(await readJson(req, 8192));
+        } else if (TEAM_OWNER_ROUTES.has(routeKey)) {
+          const body = await readJson(req, 8192);
+          if (routeKey === 'POST /devices/pair-code') result = teamRegistry.issuePairingCode(body);
+          if (routeKey === 'POST /devices/revoke') result = teamRegistry.revoke(body);
+          if (routeKey === 'POST /team/agents/upsert') result = teamRegistry.upsertAgent(body);
+        } else {
+          const identity = await authenticateDevice(req);
+          const body = method === 'POST' ? await readJson(req, 8192) : null;
+          teamRegistry.assertActive(identity);
+          result = method === 'GET' ? teamRegistry.roster(identity) : teamRegistry.heartbeat(identity, body);
+        }
+        status = 200;
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
       if (SESSION_INDEX_ROUTES.has(routeKey)) {
-        if (sessionIndexStore === null || typeof sessionIndexAuthenticator !== 'function') {
+        if (sessionIndexStore === null
+            || (teamRegistry === null && typeof configuredDeviceAuthenticator !== 'function')) {
           throw new TeamError('SESSION_AUTH_UNAVAILABLE', 'Session index account/device authentication is not configured');
         }
-        const identity = validateSessionIndexIdentity(await sessionIndexAuthenticator(req));
+        const identity = await authenticateDevice(req);
         if (routeKey === 'POST /session-index/sync') {
           const body = await readJson(req);
+          teamRegistry?.assertActive(identity);
           const result = sessionIndexStore.syncBatch(identity, body);
           status = 200;
           return sendJson(res, 200, { ok: true, ...result });
@@ -1015,6 +1072,7 @@ export async function startBoardService(opts = {}) {
         const limitRaw = params.limit ?? '500';
         const cursor = /^\d+$/.test(cursorRaw) ? Number(cursorRaw) : NaN;
         const limit = /^\d+$/.test(limitRaw) ? Number(limitRaw) : NaN;
+        teamRegistry?.assertActive(identity);
         const result = sessionIndexStore.readChanges(identity, { cursor, limit });
         status = 200;
         return sendJson(res, 200, { ok: true, ...result });
@@ -1093,13 +1151,24 @@ export async function startBoardService(opts = {}) {
     }
   }
 
-  await new Promise((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(port, host, () => {
-      server.removeListener('error', reject);
-      resolve();
+  function closeStores() {
+    if (ownsSessionIndexStore) sessionIndexStore.close();
+    teamRegistry?.close();
+  }
+
+  try {
+    await new Promise((resolve, reject) => {
+      server.once('error', reject);
+      server.listen(port, host, () => {
+        server.removeListener('error', reject);
+        resolve();
+      });
     });
-  });
+  } catch (error) {
+    closeStores();
+    if (opts.board === undefined) board.close();
+    throw error;
+  }
 
   const addr = server.address();
   const boundHost = typeof addr === 'object' && addr !== null ? String(addr.address) : host;
@@ -1217,7 +1286,7 @@ export async function startBoardService(opts = {}) {
     async close() {
       if (sweepTimer !== null) clearInterval(sweepTimer);
       await new Promise((resolve) => server.close(resolve));
-      if (ownsSessionIndexStore) sessionIndexStore.close();
+      closeStores();
       board.close();
     },
   };
