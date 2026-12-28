@@ -8,7 +8,7 @@ import { advanceRequest } from '../../worker-control/coordinate.mjs';
 import { coordinationApi, deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
 
-test('coordinator clarifies and dispatches only against current customer and member state', async (t) => {
+test('coordinator clarifies, dispatches, reviews, and replies against current service state', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-automation-test-'));
   const token = 'automated-workflow-test-token-do-not-deploy';
   const service = await startAgentsPcTeamService({
@@ -83,9 +83,39 @@ test('coordinator clarifies and dispatches only against current customer and mem
   assert.equal(assigned.status, 'in_progress');
   assert.deepEqual(await run(() => assert.fail('Assigned requests must not run dispatch twice')), assigned);
   assert.deepEqual(service.board.readAllTasks().map((task) => task.task_id), [assigned.task_id]);
-  const submission = await runAssignedTask({ request: workerApi, runtime: 'codex', execute: async ({ assignment }) => {
+  const runWorker = (outcome, evidence) => runAssignedTask({ request: workerApi, runtime: 'codex', execute: async ({ assignment }) => {
     assert.equal(assignment.task.brief, plan.brief);
-    return { outcome: 'pass', evidence: '6 × 7 = 42' };
+    return { outcome, evidence };
   } });
-  assert.equal(submission.state, 'review');
+  assert.equal((await runWorker('fail', '6 × 7 = 41')).state, 'review');
+  const accept = { decision: 'accept', note: 'The arithmetic and requested format are correct.' };
+  const correction = { decision: 'return', note: 'Recalculate the result.' };
+  assert.deepEqual(await run(async () => accept), { ...assigned, status: 'awaiting_owner_review' });
+  assert.deepEqual(await run(async () => correction), { ...assigned, status: 'returned' });
+  assert.equal((await runWorker('fail', '6 × 7 = 47')).state, 'review');
+  assert.deepEqual(await run(async () => correction), { ...assigned, status: 'awaiting_owner_review' });
+  assert.equal((await customerApi(customerDetail)).request.result, null);
+
+  const taskDetail = `/team/tasks/detail?task_id=${assigned.task_id}`;
+  const { evidence } = await owner(taskDetail);
+  await owner('/team/tasks/review', {
+    task_id: assigned.task_id, evidence_id: evidence.evidence_id, decision: 'return', note: 'Confirm with repeated addition.',
+  });
+  const proof = '6 × 7 = 42, confirmed by adding seven sixes.';
+  assert.equal((await runWorker('pass', proof)).state, 'review');
+  await assert.rejects(run(async (_, context) => {
+    assert.deepEqual(context.evidence, { outcome: 'pass', content: proof });
+    if (Object.hasOwn(context, 'previous_review')) return accept;
+    throw new Error('The model is temporarily unavailable.');
+  }), /temporarily unavailable/);
+  assert.equal((await owner(taskDetail)).assignment.state, 'accepted');
+  assert.equal((await customerApi(customerDetail)).request.result, null);
+  const reply = 'The product is 42.';
+  assert.deepEqual(await run(async (_, context) => {
+    assert.equal(Object.hasOwn(context, 'previous_review'), false);
+    return { reply };
+  }), { ...assigned, status: 'completed' });
+  assert.equal((await customerApi(customerDetail)).request.result, reply);
+  assert.deepEqual(await run(() => assert.fail('Completed requests must not generate another reply')),
+    { ...assigned, status: 'completed' });
 });
