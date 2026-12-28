@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 
-import { assertNonEmptyString, taskReady, TeamError } from './domain.js';
+import { assertNonEmptyString, taskReady, TeamError, TERMINAL } from './domain.js';
 import { blobRef } from './refs.js';
 
 const leaseMs = 90_000;
 const MAX_EVIDENCE_BYTES = 80_000;
+const MAX_SUBAGENTS_PER_ATTEMPT = 4;
 
 function identifier(value, field) {
   return assertNonEmptyString(value, field, 128);
@@ -33,8 +34,34 @@ export function createProductTaskWorkflow({ board, directory }) {
       UNIQUE (attempt)
     );
     CREATE INDEX IF NOT EXISTS product_task_device ON product_task_assignment(device_id, state);
+    CREATE TABLE IF NOT EXISTS product_subagent_task (
+      task_id TEXT PRIMARY KEY REFERENCES product_task_assignment(task_id),
+      parent_task_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
+      parent_agent_id TEXT NOT NULL,
+      parent_attempt TEXT NOT NULL,
+      request_id TEXT NOT NULL,
+      name TEXT NOT NULL,
+      UNIQUE (parent_task_id, parent_attempt, request_id)
+    );
   `);
   const assignmentById = db.prepare('SELECT * FROM product_task_assignment WHERE task_id = ?');
+  const insertAssignment = db.prepare(`
+    INSERT INTO product_task_assignment (task_id, device_id, agent_id, runtime, state) VALUES (?, ?, ?, ?, 'assigned')
+  `);
+  const subagentByTask = db.prepare('SELECT * FROM product_subagent_task WHERE task_id = ?');
+  const childTasks = db.prepare(`
+    SELECT s.*, t.lifecycle
+    FROM product_subagent_task s JOIN task t ON t.task_id = s.task_id
+    WHERE s.parent_task_id = ? ORDER BY t.created_at, s.task_id
+  `);
+  const activeSubagents = db.prepare(`
+    SELECT s.name, s.parent_agent_id, s.parent_task_id, s.parent_attempt, a.task_id,
+           a.device_id, a.agent_id, a.state, t.lease_until
+    FROM product_subagent_task s JOIN product_task_assignment a ON a.task_id = s.task_id
+    JOIN task t ON t.task_id = s.task_id
+    WHERE t.lifecycle NOT IN ('done', 'canceled')
+    ORDER BY s.name, a.agent_id
+  `);
   const assignmentsForDevice = db.prepare(`
     SELECT a.* FROM product_task_assignment a JOIN task t ON t.task_id = a.task_id
     WHERE a.device_id = ? AND a.state IN ('assigned', 'running')
@@ -44,6 +71,10 @@ export function createProductTaskWorkflow({ board, directory }) {
   function view(record) {
     const { attempt, ...assignment } = record;
     const task = board.getTaskView(assignment.task_id);
+    const child = subagentByTask.get(assignment.task_id);
+    if (child) {
+      return { ...assignment, task, parent_task_id: child.parent_task_id, parent_agent_id: child.parent_agent_id };
+    }
     return { ...assignment, task };
   }
 
@@ -56,6 +87,11 @@ export function createProductTaskWorkflow({ board, directory }) {
   function deviceAssignment(identity, taskId) {
     const row = readAssignment(taskId);
     if (identity.accountId !== directory.accountId || identity.deviceId !== row.device_id) unauthorized();
+    const child = subagentByTask.get(taskId);
+    if (child) {
+      requireParent(identity, child.parent_task_id, child.parent_attempt);
+      return row;
+    }
     const roster = directory.roster(identity);
     if (!roster.agents.some((agent) => agent.agent_id === row.agent_id && agent.device_id === row.device_id
         && (agent.role === 'member' || agent.role === 'subagent'))) unauthorized();
@@ -66,6 +102,71 @@ export function createProductTaskWorkflow({ board, directory }) {
     const row = deviceAssignment(identity, body.task_id);
     if (row.attempt === null || row.attempt !== body.attempt) conflict('This execution attempt is no longer current');
     return row;
+  }
+
+  function requireParent(identity, parentTaskId, attempt) {
+    const parent = readAssignment(parentTaskId);
+    if (subagentByTask.get(parent.task_id)) unauthorized();
+    deviceAssignment(identity, parent.task_id);
+    const actor = directory.roster(identity).agents.find((agent) => agent.agent_id === parent.agent_id);
+    if (actor?.role !== 'member') unauthorized();
+    if (parent.attempt !== attempt || !parentLeaseIsCurrent(parent, Date.now())) {
+      conflict('The creating member must hold the current parent task lease');
+    }
+    return parent;
+  }
+
+  function parentLeaseIsCurrent(parent, now) {
+    const task = board.getTask(parent.task_id);
+    return parent.state === 'running' && task.lifecycle === 'working'
+      && task.lease_owner === parent.agent_id && task.lease_until > now;
+  }
+
+  function openChildren(taskId) {
+    return childTasks.all(taskId).filter((child) => !TERMINAL.has(child.lifecycle));
+  }
+
+  function closeChildren(parent, reason) {
+    for (const child of openChildren(parent.task_id)) {
+      board.cancelTask(child.task_id, parent.agent_id, reason);
+    }
+  }
+
+  function createSubagent(identity, body) {
+    const requestId = identifier(body.request_id, 'request_id');
+    const name = assertNonEmptyString(body.name, 'name', 120);
+    const title = assertNonEmptyString(body.title, 'title', 200);
+    const brief = body.brief == null || body.brief === '' ? '' : assertNonEmptyString(body.brief, 'brief', 4000);
+    const acceptance = body.acceptance == null || body.acceptance === ''
+      ? '' : assertNonEmptyString(body.acceptance, 'acceptance', 4000);
+    return board.tx(() => {
+      const parent = requireParent(identity, body.parent_task_id, body.parent_attempt);
+      const runtime = body.runtime ?? parent.runtime;
+      if (!['codex', 'opencode', 'manual'].includes(runtime)) {
+        throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
+      }
+      const children = childTasks.all(parent.task_id).filter((child) => child.parent_attempt === parent.attempt);
+      const prior = children.find((child) => child.request_id === requestId);
+      if (prior) {
+        const assignment = view(readAssignment(prior.task_id));
+        if (prior.name !== name || assignment.runtime !== runtime || assignment.task.title !== title
+            || assignment.task.brief !== brief || assignment.task.acceptance !== acceptance) {
+          conflict('This request ID is already used by a different subagent');
+        }
+        return { assignment };
+      }
+      if (children.length >= MAX_SUBAGENTS_PER_ATTEMPT) conflict('The parent attempt has reached its subagent limit');
+      const { task } = board.createTask({ title, brief, acceptance, requestId: null }, parent.agent_id);
+      const agentId = `subagent-${randomUUID()}`;
+      insertAssignment.run(task.task_id, parent.device_id, agentId, runtime);
+      db.prepare(`INSERT INTO product_subagent_task
+        (task_id, parent_task_id, parent_agent_id, parent_attempt, request_id, name) VALUES (?, ?, ?, ?, ?, ?)`)
+        .run(task.task_id, parent.task_id, parent.agent_id, parent.attempt, requestId, name);
+      board.appendEvent('product.subagent.created', task.task_id, parent.agent_id, {
+        agent_id: agentId, parent_task_id: parent.task_id, device_id: parent.device_id,
+      });
+      return { assignment: view(readAssignment(task.task_id)) };
+    });
   }
 
   function assign(body, customerRequestId = null) {
@@ -104,8 +205,7 @@ export function createProductTaskWorkflow({ board, directory }) {
         return { assignment: view(prior) };
       }
       if (deduped) conflict('This request ID is already used by another task');
-      db.prepare(`INSERT INTO product_task_assignment (task_id, device_id, agent_id, runtime, state)
-        VALUES (?, ?, ?, ?, 'assigned')`).run(task.task_id, target.device_id, agentId, runtime);
+      insertAssignment.run(task.task_id, target.device_id, agentId, runtime);
       board.appendEvent('product.task.assigned', task.task_id, lead.agent_id, { agent_id: agentId, device_id: target.device_id });
       return { assignment: view(readAssignment(task.task_id)) };
     });
@@ -120,6 +220,7 @@ export function createProductTaskWorkflow({ board, directory }) {
       if (!taskReady(board.readAllTasks(), task)) {
         throw new TeamError('BLOCKED_BY_DEPS', 'This assignment has unfinished task dependencies');
       }
+      if (row.state === 'running') closeChildren(row, 'Parent execution was reclaimed');
       const attempt = randomUUID();
       board.claimTask(row.task_id, row.agent_id, { leaseMs, identity: null, expectedRevision: task.version });
       db.prepare(`UPDATE product_task_assignment SET state = 'running', attempt = ?, evidence_id = NULL
@@ -146,10 +247,13 @@ export function createProductTaskWorkflow({ board, directory }) {
     }
     return board.tx(() => {
       const row = activeAttempt(identity, body);
+      const task = board.getTask(row.task_id);
+      if (task.lifecycle === 'canceled') conflict('This assignment was canceled');
       if (row.state === 'review' || row.state === 'accepted') return { assignment: view(row) };
-      if (row.state !== 'running' || board.getTaskView(row.task_id).lease_until <= Date.now()) {
+      if (row.state !== 'running' || task.lease_until <= Date.now()) {
         conflict('The execution lease has expired');
       }
+      if (openChildren(row.task_id).length > 0) conflict('Review or cancel outstanding subagent tasks before submitting');
       const evidence = board.reportEvidence(row.task_id, {
         executed: true,
         outcome: body.outcome,
@@ -162,31 +266,70 @@ export function createProductTaskWorkflow({ board, directory }) {
     });
   }
 
-  function review(body) {
-    const lead = directory.roster({ accountId: directory.accountId }).agents.find((agent) => agent.role === 'lead');
-    if (!lead) throw new TeamError('INVALID_FIELD', 'No lead agent is configured');
+  function reviewEvidence(row, body, reviewerId) {
     if (!['accept', 'return'].includes(body.decision)) {
       throw new TeamError('INVALID_FIELD', 'decision must be accept or return');
     }
+    if (row.state === 'accepted' && body.decision === 'accept' && body.evidence_id === row.evidence_id) {
+      return { assignment: view(row) };
+    }
+    if (board.getTask(row.task_id).lifecycle === 'canceled') conflict('This assignment was canceled');
+    if (row.state !== 'review' || body.evidence_id !== row.evidence_id) conflict('Evidence has changed or is not ready');
+    const note = body.note == null ? null : assertNonEmptyString(body.note, 'note', 2000);
+    if (body.decision === 'accept') {
+      const current = board.listEvidence(row.task_id).filter((entry) => entry.admissible === 1).at(-1);
+      if (current?.evidence_id !== row.evidence_id) conflict('The current evidence must be reviewed');
+      board.completeTask(row.task_id, reviewerId);
+      db.prepare(`UPDATE product_task_assignment SET state = 'accepted', review_note = ? WHERE task_id = ?`)
+        .run(note, row.task_id);
+    } else {
+      db.prepare(`UPDATE product_task_assignment SET state = 'assigned', attempt = NULL, review_note = ? WHERE task_id = ?`)
+        .run(note, row.task_id);
+      board.appendEvent('product.task.returned', row.task_id, reviewerId, { evidence_id: row.evidence_id, note });
+    }
+    return { assignment: view(readAssignment(row.task_id)) };
+  }
+
+  function review(body) {
+    const lead = directory.roster({ accountId: directory.accountId }).agents.find((agent) => agent.role === 'lead');
+    if (!lead) throw new TeamError('INVALID_FIELD', 'No lead agent is configured');
     return board.tx(() => {
       const row = readAssignment(body.task_id);
-      if (row.state === 'accepted' && body.decision === 'accept' && body.evidence_id === row.evidence_id) {
-        return { assignment: view(row) };
+      if (subagentByTask.get(row.task_id)) conflict('The creating member reviews subagent evidence');
+      return reviewEvidence(row, body, lead.agent_id);
+    });
+  }
+
+  function ownedChild(identity, body) {
+    const row = readAssignment(body.task_id);
+    const child = subagentByTask.get(row.task_id);
+    if (!child) unauthorized();
+    const parent = requireParent(identity, child.parent_task_id, body.parent_attempt);
+    if (parent.attempt !== child.parent_attempt) conflict('This subagent belongs to an earlier parent execution');
+    return { row, parent };
+  }
+
+  function listSubagents(identity, body) {
+    const parent = requireParent(identity, body.parent_task_id, body.parent_attempt);
+    return { assignments: childTasks.all(parent.task_id).filter((child) => child.parent_attempt === parent.attempt)
+      .map((child) => ({ ...details(child.task_id), name: child.name })) };
+  }
+
+  function reviewSubagent(identity, body) {
+    return board.tx(() => {
+      const { row, parent } = ownedChild(identity, body);
+      return reviewEvidence(row, body, parent.agent_id);
+    });
+  }
+
+  function cancelSubagent(identity, body) {
+    return board.tx(() => {
+      const { row, parent } = ownedChild(identity, body);
+      const task = board.getTaskView(row.task_id);
+      if (task.lifecycle !== 'canceled') {
+        board.cancelTask(row.task_id, parent.agent_id, 'Creating member canceled the subagent task');
       }
-      if (row.state !== 'review' || body.evidence_id !== row.evidence_id) conflict('Evidence has changed or is not ready');
-      const note = body.note == null ? null : assertNonEmptyString(body.note, 'note', 2000);
-      if (body.decision === 'accept') {
-        const current = board.listEvidence(row.task_id).filter((entry) => entry.admissible === 1).at(-1);
-        if (current?.evidence_id !== row.evidence_id) conflict('The current evidence must be reviewed');
-        board.completeTask(row.task_id, lead.agent_id);
-        db.prepare(`UPDATE product_task_assignment SET state = 'accepted', review_note = ? WHERE task_id = ?`)
-          .run(note, row.task_id);
-      } else {
-        db.prepare(`UPDATE product_task_assignment SET state = 'assigned', attempt = NULL, review_note = ? WHERE task_id = ?`)
-          .run(note, row.task_id);
-        board.appendEvent('product.task.returned', row.task_id, lead.agent_id, { evidence_id: row.evidence_id, note });
-      }
-      return { assignment: view(readAssignment(row.task_id)) };
+      return { assignment: view(row) };
     });
   }
 
@@ -207,6 +350,7 @@ export function createProductTaskWorkflow({ board, directory }) {
     }
     return board.tx(() => {
       const row = readAssignment(body.task_id);
+      if (subagentByTask.get(row.task_id)) conflict('A subagent task belongs to its creating member');
       const task = board.getTaskView(row.task_id);
       if (row.state === 'accepted' || row.state === 'review' || ['done', 'canceled'].includes(task.lifecycle)) {
         conflict('Only a task awaiting execution can be reassigned');
@@ -215,6 +359,7 @@ export function createProductTaskWorkflow({ board, directory }) {
         return { assignment: view(row) };
       }
       if (task.lease_until > Date.now()) conflict('The previous execution lease is still active');
+      closeChildren(row, 'Parent task was reassigned');
       db.prepare(`UPDATE product_task_assignment SET agent_id = ?, device_id = ?, state = 'assigned',
         attempt = NULL, evidence_id = NULL WHERE task_id = ?`).run(agentId, target.device_id, row.task_id);
       board.appendEvent('product.task.reassigned', row.task_id, lead.agent_id, {
@@ -226,17 +371,46 @@ export function createProductTaskWorkflow({ board, directory }) {
 
   function availableAssignments(identity) {
     if (identity.accountId !== directory.accountId) unauthorized();
-    const allowedAgents = new Set(directory.roster(identity).agents
+    const allowedAgents = new Map(directory.roster(identity).agents
       .filter((agent) => agent.device_id === identity.deviceId && agent.role !== 'lead')
-      .map((agent) => agent.agent_id));
+      .map((agent) => [agent.agent_id, agent.role]));
     const tasks = board.readAllTasks();
     const now = Date.now();
     return assignmentsForDevice.all(identity.deviceId)
-      .filter((item) => allowedAgents.has(item.agent_id))
+      .filter((item) => {
+        const child = subagentByTask.get(item.task_id);
+        if (!child) return allowedAgents.has(item.agent_id);
+        const parent = assignmentById.get(child.parent_task_id);
+        return parent.device_id === identity.deviceId && allowedAgents.get(parent.agent_id) === 'member'
+          && parent.attempt === child.parent_attempt && parentLeaseIsCurrent(parent, now);
+      })
       .map(view)
       .filter(({ state, agent_id: agentId, task }) => taskReady(tasks, task)
         && (task.lease_until === null || task.lease_until <= now
           || (state === 'assigned' && task.lease_owner === agentId)));
+  }
+
+  function subagentsForRoster(roster) {
+    const now = Date.now();
+    const devices = new Map(roster.devices.map((device) => [device.device_id, device.presence]));
+    const members = new Map(roster.agents.filter((agent) => agent.role === 'member')
+      .map((agent) => [agent.agent_id, agent.device_id]));
+    const agents = [];
+    for (const child of activeSubagents.all()) {
+      const parent = assignmentById.get(child.parent_task_id);
+      if (members.get(child.parent_agent_id) !== child.device_id || parent.attempt !== child.parent_attempt
+          || !parentLeaseIsCurrent(parent, now) || !devices.has(child.device_id)) continue;
+      let status = 'idle';
+      if (devices.get(child.device_id) !== 'online') status = 'offline';
+      else if (child.state === 'review') status = 'waiting';
+      else if (child.state === 'running' && child.lease_until > now) status = 'working';
+      agents.push({
+        agent_id: child.agent_id, name: child.name, role: 'subagent', parent_agent_id: child.parent_agent_id,
+        device_id: child.device_id, status, current_task_id: child.task_id, parent_task_id: child.parent_task_id,
+        temporary: true,
+      });
+    }
+    return agents;
   }
 
   const routes = {
@@ -248,6 +422,10 @@ export function createProductTaskWorkflow({ board, directory }) {
     'POST /worker/tasks/claim': { auth: 'device', handle: ({ identity, body }) => claim(identity, body) },
     'POST /worker/tasks/heartbeat': { auth: 'device', handle: ({ identity, body }) => renew(identity, body) },
     'POST /worker/tasks/submit': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
+    'POST /worker/subagents/list': { auth: 'device', handle: ({ identity, body }) => listSubagents(identity, body) },
+    'POST /worker/subagents/create': { auth: 'device', handle: ({ identity, body }) => createSubagent(identity, body) },
+    'POST /worker/subagents/review': { auth: 'device', handle: ({ identity, body }) => reviewSubagent(identity, body) },
+    'POST /worker/subagents/cancel': { auth: 'device', handle: ({ identity, body }) => cancelSubagent(identity, body) },
   };
-  return { assign, routes };
+  return { assign, routes, subagentsForRoster };
 }

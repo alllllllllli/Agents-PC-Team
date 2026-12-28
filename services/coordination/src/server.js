@@ -847,6 +847,7 @@ export async function startBoardService(opts = {}) {
   const board = opts.board ?? new Board(opts.boardPath);
   const log = opts.logger ?? console;
   let teamRegistry = null;
+  let taskWorkflow = null;
   let productRoutes = {};
   let sessionIndexStore;
   const configuredDeviceAuthenticator = opts.sessionIndexAuthenticator;
@@ -859,7 +860,7 @@ export async function startBoardService(opts = {}) {
         now: opts.teamRegistryClock,
       });
       const context = { board, directory: teamRegistry };
-      const taskWorkflow = createProductTaskWorkflow(context);
+      taskWorkflow = createProductTaskWorkflow(context);
       productRoutes = {
         ...taskWorkflow.routes,
         ...createCustomerIntakeRoutes({ ...context, assignTask: taskWorkflow.assign }),
@@ -1060,7 +1061,12 @@ export async function startBoardService(opts = {}) {
           const identity = await authenticateDevice(req);
           const body = method === 'POST' ? await readJson(req, 8192) : null;
           teamRegistry.assertActive(identity);
-          result = method === 'GET' ? teamRegistry.roster(identity) : teamRegistry.heartbeat(identity, body);
+          if (method === 'GET') {
+            const roster = teamRegistry.roster(identity);
+            result = { ...roster, agents: [...roster.agents, ...taskWorkflow.subagentsForRoster(roster)] };
+          } else {
+            result = teamRegistry.heartbeat(identity, body);
+          }
         }
         status = 200;
         return sendJson(res, 200, { ok: true, ...result });

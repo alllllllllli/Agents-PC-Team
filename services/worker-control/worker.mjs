@@ -88,7 +88,8 @@ export async function runAssignedTask({ request, runtime, execute, onWarning = c
   if (!candidate) return null;
   const claim = await request('/worker/tasks/claim', { task_id: candidate.task_id });
   const action = { task_id: candidate.task_id, attempt: claim.attempt };
-  const presence = { agent_id: candidate.agent_id, status: 'working', current_task_id: candidate.task_id };
+  const presence = candidate.parent_task_id
+    ? {} : { agent_id: candidate.agent_id, status: 'working', current_task_id: candidate.task_id };
   const execution = new AbortController();
   const renewals = new AbortController();
   const stayOnline = async () => {
@@ -125,8 +126,10 @@ export async function runAssignedTask({ request, runtime, execute, onWarning = c
   } finally {
     renewals.abort();
     await renewal;
-    await request('/devices/heartbeat', { agent_id: candidate.agent_id, status: 'idle', current_task_id: null })
-      .catch(() => onWarning('Could not clear device activity.'));
+    if (!candidate.parent_task_id) {
+      await request('/devices/heartbeat', { agent_id: candidate.agent_id, status: 'idle', current_task_id: null })
+        .catch(() => onWarning('Could not clear device activity.'));
+    }
   }
 }
 

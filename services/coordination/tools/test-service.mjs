@@ -20,6 +20,7 @@ const serviceTestFiles = [
   'test/session_index_sync.test.mjs',
   'test/team_registry.test.mjs',
   'test/product_task_workflow.test.mjs',
+  'test/subagents.test.mjs',
   'test/customer_intake.test.mjs',
   'test/v4_evidence_review.test.mjs',
   'test/v4_health_schema.test.mjs',
