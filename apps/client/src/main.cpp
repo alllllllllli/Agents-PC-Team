@@ -167,7 +167,8 @@ QList<QPair<QString, QString>> assignment_members(const QJsonObject& roster, con
         const auto id = agent.value("agent_id").toString();
         const auto role = agent.value("role").toString();
         const auto device = agent.value("device_id").toString();
-        if ((role == "member" || role == "subagent") && !id.isEmpty() && id != excluded
+        if ((role == "member" || role == "subagent") && !agent.value("temporary").toBool()
+            && !id.isEmpty() && id != excluded
             && device_names.contains(device)) {
             choices.append({id, QString("%1 · %2").arg(agent.value("name").toString(id), device_names.value(device))});
         }
@@ -597,9 +598,12 @@ private:
             const auto device_id = agent.value("device_id").toString();
             const auto device = device_id.isEmpty() ? QString("未分配设备") : device_names.value(device_id, device_id);
             const auto task = agent.value("current_task_id").toString("无当前任务");
+            const auto parent_task = agent.value("parent_task_id").toString();
             auto* item = new QTreeWidgetItem(agent_group, QStringList{
                 QString("%1 · %2 · %3 · %4 · %5").arg(name, role, device, status, task)});
-            item->setData(0, Qt::UserRole + 1, QString("成员 ID：%1\n设备：%2\n当前任务：%3").arg(id, device, task));
+            auto details = QString("成员 ID：%1\n设备：%2\n当前任务：%3").arg(id, device, task);
+            if (!parent_task.isEmpty()) details += "\n上级任务：" + parent_task;
+            item->setData(0, Qt::UserRole + 1, details);
             item->setData(0, Qt::UserRole, "agent:" + id);
             if (item->data(0, Qt::UserRole).toString() == previous) selected = item;
             agent_items.insert(id, item);
@@ -1253,15 +1257,21 @@ private:
                 return;
             }
             const auto state = assignment.value("state").toString();
+            const auto parent_task = assignment.value("parent_task_id").toString();
             add_line(QString("%1 · %2\n执行成员：%3\n执行设备：%4").arg(
-                assignment_state_text(state), assignment.value("runtime").toString(),
+                state == "review" && !parent_task.isEmpty() ? "等待创建成员验收" : assignment_state_text(state),
+                assignment.value("runtime").toString(),
                 assignment.value("agent_id").toString(), assignment.value("device_id").toString()));
+            if (!parent_task.isEmpty()) {
+                add_line(QString("上级任务：%1\n创建成员：%2")
+                    .arg(parent_task, assignment.value("parent_agent_id").toString()));
+            }
             const auto review_note = assignment.value("review_note").toString();
             if (!review_note.isEmpty()) add_line("验收备注：" + review_note);
 
             const auto lifecycle = assignment.value("task").toObject().value("lifecycle").toString();
             if ((state == "assigned" || state == "running") && lifecycle != "done" && lifecycle != "canceled"
-                && assignment.value("parent_task_id").toString().isEmpty()) {
+                && parent_task.isEmpty()) {
                 auto* move = new QPushButton("转派给其他成员…", panel);
                 layout->addWidget(move, 0, Qt::AlignLeft);
                 auto* move_status = add_line("原执行设备有有效租约时，任务需等到租约到期才能转派。");
@@ -1291,7 +1301,7 @@ private:
             } else {
                 add_line("执行结果正文不可用。");
             }
-            if (state != "review") return;
+            if (state != "review" || !parent_task.isEmpty()) return;
 
             auto* note = new QLineEdit(panel);
             note->setAccessibleName("验收备注");
