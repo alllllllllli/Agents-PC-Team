@@ -32,6 +32,33 @@ if(WIN32)
         COMMENT "Deploying Qt runtime dependencies for agents_pc_team_client"
         VERBATIM
     )
+
+    include(GNUInstallDirs)
+    install(TARGETS agents_pc_team_client
+        RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}"
+        CONFIGURATIONS Release
+    )
+    qt_generate_deploy_app_script(
+        TARGET agents_pc_team_client
+        OUTPUT_SCRIPT agents_pc_team_deploy_script
+        INCLUDE_PLUGINS qsqlite
+        NO_TRANSLATIONS
+        NO_COMPILER_RUNTIME
+    )
+    install(CODE "
+        if(CMAKE_INSTALL_CONFIG_NAME STREQUAL \"Release\")
+            include(\"${agents_pc_team_deploy_script}\")
+        endif()
+    ")
+
+    if(MSVC)
+        set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+        include(InstallRequiredSystemLibraries)
+        install(PROGRAMS ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS}
+            DESTINATION "${CMAKE_INSTALL_BINDIR}"
+            CONFIGURATIONS Release
+        )
+    endif()
 endif()
 
 if(MSVC)

@@ -18,6 +18,12 @@
       }
     },
     {
+      "name": "windows-release",
+      "displayName": "Windows x64 Release",
+      "inherits": "windows-debug",
+      "binaryDir": "${sourceDir}/build/windows-release"
+    },
+    {
       "name": "android-arm64-debug",
       "displayName": "Android arm64-v8a Debug",
       "generator": "Ninja",
@@ -41,6 +47,11 @@
       "configuration": "Debug"
     },
     {
+      "name": "windows-release",
+      "configurePreset": "windows-release",
+      "configuration": "Release"
+    },
+    {
       "name": "android-arm64-debug",
       "configurePreset": "android-arm64-debug"
     }
@@ -53,6 +64,12 @@
       "output": {
         "outputOnFailure": true
       }
+    },
+    {
+      "name": "windows-release",
+      "inherits": "windows-debug",
+      "configurePreset": "windows-release",
+      "configuration": "Release"
     }
   ]
 }
