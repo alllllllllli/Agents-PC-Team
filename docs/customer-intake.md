@@ -20,6 +20,12 @@ Invoke-RestMethod -Uri "$origin/customer/requests" -Method Post `
 
 Reuse the same request ID and message to retry a submission after an uncertain response. A different message with the same ID is rejected. Use `GET /customer/requests/detail?request_id=<id>` for one request or `GET /customer/requests` for recent requests. To read older requests, pass the returned `next_cursor` as `?cursor=<value>`.
 
+## Clarify a request before dispatch
+
+POST `{ "request_id": "…", "clarification_id": "…", "question": "…" }` to `/team/requests/clarify` with the owner token. A pending question sets the request status to `needs_clarification`. The request list and detail include its ordered `clarifications` when present. Assigning or linking a task while a question is pending returns HTTP 409.
+
+Reply from a paired device on the same account. POST `{ "request_id": "…", "clarification_id": "…", "answer": "…" }` to `/customer/requests/answer` using the ID from the question. The request returns to `received` and the owner can dispatch it or ask a further question. Retry with the original IDs and text. One question can be pending at a time, with up to eight rounds per request and 2,000 characters per question or answer.
+
 ## Link and complete the work
 
 Use the owner token as the `x-team-token` header. `GET /team/requests` lists incoming requests and shows the state and ID of each linked task. The owner can assign a new task and link it to the request in one call. Use a configured member's `agent_id` and a stable `request_id` for the assignment attempt.

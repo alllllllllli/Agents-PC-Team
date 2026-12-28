@@ -1,6 +1,7 @@
 import { assertNonEmptyString, TeamError } from './domain.js';
 
 const PAGE_SIZE = 30;
+const MAX_CLARIFICATIONS = 8;
 
 export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   const { accountId } = directory;
@@ -19,6 +20,18 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       UNIQUE (task_id),
       CHECK ((reply IS NULL) = (relayed_at IS NULL)),
       CHECK (reply IS NULL OR task_id IS NOT NULL)
+    );
+    CREATE TABLE IF NOT EXISTS product_customer_clarification (
+      request_sequence INTEGER NOT NULL REFERENCES product_customer_request(sequence),
+      clarification_id TEXT NOT NULL,
+      position INTEGER NOT NULL,
+      question TEXT NOT NULL,
+      asked_at INTEGER NOT NULL,
+      answer TEXT,
+      answered_at INTEGER,
+      PRIMARY KEY (request_sequence, clarification_id),
+      UNIQUE (request_sequence, position),
+      CHECK ((answer IS NULL) = (answered_at IS NULL))
     );
   `);
   const requestProjection = `
@@ -44,12 +57,26 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   `);
   const currentTask = db.prepare('SELECT task_id FROM product_task_assignment WHERE task_id = ?');
   const linkedRequest = db.prepare('SELECT 1 FROM product_customer_request WHERE task_id = ?');
+  const readClarifications = db.prepare(`
+    SELECT clarification_id, question, asked_at, answer, answered_at
+    FROM product_customer_clarification WHERE request_sequence = ? ORDER BY position
+  `);
+  const insertClarification = db.prepare(`
+    INSERT INTO product_customer_clarification
+      (request_sequence, clarification_id, position, question, asked_at) VALUES (?, ?, ?, ?, ?)
+  `);
+  const updateClarification = db.prepare(`
+    UPDATE product_customer_clarification SET answer = ?, answered_at = ?
+    WHERE request_sequence = ? AND clarification_id = ?
+  `);
 
   function customerView(row) {
+    const clarifications = readClarifications.all(row.sequence);
     let status = 'received';
     if (row.reply !== null) status = 'completed';
     else if (row.task_lifecycle === 'canceled') status = 'canceled';
     else if (row.task_id !== null) status = 'in_progress';
+    else if (clarifications.at(-1)?.answer === null) status = 'needs_clarification';
     return {
       request_id: row.request_id,
       message: row.message,
@@ -57,6 +84,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       status,
       result: row.reply,
       relayed_at: row.relayed_at,
+      ...(clarifications.length ? { clarifications } : {}),
     };
   }
 
@@ -110,10 +138,52 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
     });
   }
 
+  function ask(body) {
+    const clarificationId = assertNonEmptyString(body.clarification_id, 'clarification_id', 128);
+    const question = assertNonEmptyString(body.question, 'question', 2000);
+    return board.tx(() => {
+      const row = readRequest(body.request_id);
+      const rounds = readClarifications.all(row.sequence);
+      const prior = rounds.find((round) => round.clarification_id === clarificationId);
+      if (prior !== undefined) {
+        if (prior.question !== question) throw new TeamError('CONFLICT', 'This clarification ID has a different question');
+        return { request: ownerView(row) };
+      }
+      if (row.task_id !== null || rounds.at(-1)?.answer === null) {
+        throw new TeamError('CONFLICT', 'Only an unassigned request without a pending question can be clarified');
+      }
+      if (rounds.length >= MAX_CLARIFICATIONS) {
+        throw new TeamError('CONFLICT', 'This request has reached the clarification limit');
+      }
+      insertClarification.run(row.sequence, clarificationId, rounds.length + 1, question, Date.now());
+      return { request: ownerView(row) };
+    });
+  }
+
+  function answer(identity, body) {
+    requireAccount(identity);
+    const clarificationId = assertNonEmptyString(body.clarification_id, 'clarification_id', 128);
+    const text = assertNonEmptyString(body.answer, 'answer', 2000);
+    return board.tx(() => {
+      const row = readRequest(body.request_id);
+      const round = readClarifications.all(row.sequence).find((item) => item.clarification_id === clarificationId);
+      if (!round) throw new TeamError('REQUEST_NOT_FOUND', 'Clarification was not found');
+      if (round.answer === text) return { request: customerView(row) };
+      if (round.answer !== null || row.task_id !== null) {
+        throw new TeamError('CONFLICT', 'This clarification is already closed');
+      }
+      updateClarification.run(text, Date.now(), row.sequence, clarificationId);
+      return { request: customerView(row) };
+    });
+  }
+
   function link(row, taskId) {
     if (row.task_id === taskId) return ownerView(row);
     if (row.task_id !== null || linkedRequest.get(taskId)) {
       throw new TeamError('CONFLICT', 'This request or task is already linked');
+    }
+    if (readClarifications.all(row.sequence).at(-1)?.answer === null) {
+      throw new TeamError('CONFLICT', 'The customer must answer the pending clarification before dispatch');
     }
     if (!currentTask.get(taskId)) {
       throw new TeamError('TASK_NOT_FOUND', 'Product task assignment was not found');
@@ -148,6 +218,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
 
   return {
     'POST /customer/requests': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
+    'POST /customer/requests/answer': { auth: 'device', handle: ({ identity, body }) => answer(identity, body) },
     'GET /customer/requests': { auth: 'device', handle: ({ identity, params }) => {
       requireAccount(identity);
       return list(params, customerView);
@@ -157,6 +228,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       return { request: customerView(readRequest(params.request_id)) };
     } },
     'GET /team/requests': { auth: 'owner', handle: ({ params }) => list(params, ownerView) },
+    'POST /team/requests/clarify': { auth: 'owner', handle: ({ body }) => ask(body) },
     'POST /team/requests/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/requests/link': { auth: 'owner', handle: ({ body }) => {
       const taskId = assertNonEmptyString(body.task_id, 'task_id', 128);
