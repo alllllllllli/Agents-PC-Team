@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+
+import { deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
+import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
+
+test('owner assigns to a paired device, reviews its evidence, and retries safely across a restart', async (t) => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-workflow-'));
+  const ownerToken = 'owner-workflow-test-token-do-not-deploy';
+  const config = {
+    AGENTS_PC_TEAM_DATA_DIR: dir, AGENTS_PC_TEAM_OWNER_ACCOUNT_ID: 'workflow-test',
+    AGENTS_PC_TEAM_BOARD_TOKEN: ownerToken,
+  };
+  const start = () => startAgentsPcTeamService(config, { port: 0, audit: false, sweep: false });
+  let server = await start();
+  t.after(async () => {
+    await server.close();
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const endpoint = () => `http://127.0.0.1:${server.port}`;
+
+  async function call(route, body, headers = { 'x-team-token': ownerToken }, expected = 200) {
+    const response = await fetch(`${endpoint()}${route}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      headers: { 'content-type': 'application/json', ...headers },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await response.json();
+    assert.equal(response.status, expected, JSON.stringify(data));
+    return data;
+  }
+
+  async function pair(name) {
+    const { code } = await call('/devices/pair-code', {});
+    return call('/devices/pair', { code, name, platform: 'windows' }, {});
+  }
+  const worker = await pair('Member PC');
+  const other = await pair('Other PC');
+  const lead = { agent_id: 'lead', name: 'Lead', role: 'lead' };
+  const workAgent = { agent_id: 'member', name: 'Member', role: 'member', parent_agent_id: 'lead', device_id: worker.device_id };
+  await call('/team/agents/upsert', lead);
+  await call('/team/agents/upsert', workAgent);
+  const spec = { request_id: 'first-task', agent_id: 'member', runtime: 'codex', title: 'Record arithmetic',
+    brief: 'Compute 6 times 7', acceptance: 'Evidence contains 42' };
+  const { assignment } = await call('/team/tasks/assign', spec);
+  assert.deepEqual((await call('/team/tasks/assign', spec)).assignment, assignment);
+  await call('/team/tasks/assign', { ...spec, title: 'Another title' }, undefined, 409);
+  const taskId = assignment.task_id;
+  const { assignment: dependent } = await call('/team/tasks/assign', {
+    ...spec, request_id: 'dependent-task', blocked_by: [taskId],
+  });
+  const otherApi = deviceApi(endpoint(), other.token);
+  assert.deepEqual((await otherApi('/worker/tasks')).assignments, []);
+  await assert.rejects(otherApi('/worker/tasks/claim', { task_id: taskId }), { status: 401 });
+
+  const workerApi = deviceApi(endpoint(), worker.token);
+  assert.deepEqual((await workerApi('/worker/tasks')).assignments.map((item) => item.task_id), [taskId]);
+  const expired = await workerApi('/worker/tasks/claim', { task_id: taskId });
+  server.board.db.prepare('UPDATE task SET lease_until = ? WHERE task_id = ?').run(Date.now() - 1, taskId);
+  await assert.rejects(workerApi('/worker/tasks/heartbeat', { task_id: taskId, attempt: expired.attempt }), { status: 409 });
+  let executed = 0;
+  const firstRun = await runAssignedTask({ request: workerApi, runtime: 'codex', execute: async () => {
+    executed++;
+    return { evidence: '6 * 7 = 41', outcome: 'fail' };
+  } });
+  assert.equal(firstRun.state, 'review');
+  await assert.rejects(workerApi('/worker/tasks/submit', {
+    task_id: taskId, attempt: expired.attempt, evidence: 'Stale result', outcome: 'pass',
+  }), { status: 409 });
+  assert.equal(await runAssignedTask({ request: workerApi, runtime: 'codex', execute: async () => assert.fail() }), null);
+  await call('/team/tasks/review', { task_id: taskId, decision: 'accept', evidence_id: firstRun.evidence_id }, undefined, 409);
+  await call('/team/tasks/review', { task_id: taskId, decision: 'return', evidence_id: firstRun.evidence_id, note: 'Recompute.' });
+
+  await server.close();
+  server = await start();
+  const renewedWorkerApi = deviceApi(endpoint(), worker.token);
+  const claim = await renewedWorkerApi('/worker/tasks/claim', { task_id: taskId });
+  assert.equal(claim.assignment.review_note, 'Recompute.');
+  await assert.rejects(renewedWorkerApi('/worker/tasks/claim', { task_id: taskId }), { status: 409 });
+  const action = { task_id: taskId, attempt: claim.attempt };
+  await renewedWorkerApi('/worker/tasks/heartbeat', action);
+  const result = { ...action, evidence: '6 * 7 = 42', outcome: 'pass' };
+  const submitted = await renewedWorkerApi('/worker/tasks/submit', result);
+  assert.deepEqual(await renewedWorkerApi('/worker/tasks/submit', result), submitted);
+  const detailRoute = `/team/tasks/detail?task_id=${encodeURIComponent(taskId)}`;
+  const detail = await call(detailRoute);
+  assert.equal(detail.evidence.content, '6 * 7 = 42');
+  assert.equal(detail.evidence.actor, 'member');
+  await call(detailRoute, undefined, { 'x-team-device-token': worker.token }, 401);
+  const decision = { task_id: taskId, decision: 'accept', evidence_id: detail.evidence.evidence_id };
+  const accepted = await call('/team/tasks/review', decision);
+  assert.equal(accepted.assignment.state, 'accepted');
+  assert.equal(accepted.assignment.task.lifecycle, 'done');
+  assert.deepEqual(await call('/team/tasks/review', decision), accepted);
+  assert.equal((await call(`/task/evidence?taskId=${taskId}`)).evidence.length, 2);
+  assert.deepEqual((await renewedWorkerApi('/worker/tasks')).assignments.map((item) => item.task_id), [dependent.task_id]);
+  assert.equal(executed, 1);
+});

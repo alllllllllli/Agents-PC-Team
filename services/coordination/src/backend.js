@@ -389,7 +389,25 @@ export class LocalSqliteBackend {
 
   /** 单一写事务入口：BEGIN IMMEDIATE 拿写锁，失败必回滚。 */
   tx(fn) {
+    if (this.transactionDepth > 0) {
+      const savepoint = `board_tx_${this.transactionDepth++}`;
+      try {
+        this.db.exec(`SAVEPOINT ${savepoint}`);
+        try {
+          const out = fn();
+          this.db.exec(`RELEASE ${savepoint}`);
+          return out;
+        } catch (err) {
+          this.db.exec(`ROLLBACK TO ${savepoint}`);
+          this.db.exec(`RELEASE ${savepoint}`);
+          throw err;
+        }
+      } finally {
+        this.transactionDepth--;
+      }
+    }
     this.db.exec('BEGIN IMMEDIATE');
+    this.transactionDepth = 1;
     try {
       const out = fn();
       this.db.exec('COMMIT');
@@ -401,6 +419,8 @@ export class LocalSqliteBackend {
         /* 回滚失败也要把原错抛出去 */
       }
       throw err;
+    } finally {
+      this.transactionDepth = 0;
     }
   }
 

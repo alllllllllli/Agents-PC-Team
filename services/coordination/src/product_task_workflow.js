@@ -1,0 +1,219 @@
+import { randomUUID } from 'node:crypto';
+
+import { assertNonEmptyString, taskReady, TeamError } from './domain.js';
+import { blobRef } from './refs.js';
+
+const leaseMs = 90_000;
+const MAX_EVIDENCE_BYTES = 80_000;
+
+function identifier(value, field) {
+  return assertNonEmptyString(value, field, 128);
+}
+
+function conflict(message) {
+  throw new TeamError('CONFLICT', message);
+}
+
+function unauthorized() {
+  throw new TeamError('UNAUTHORIZED', 'The authenticated device does not own this assignment');
+}
+
+export function createProductTaskRoutes({ board, directory }) {
+  const db = board.db;
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS product_task_assignment (
+      task_id TEXT PRIMARY KEY REFERENCES task(task_id),
+      device_id TEXT NOT NULL,
+      agent_id TEXT NOT NULL,
+      runtime TEXT NOT NULL CHECK (runtime IN ('codex', 'opencode', 'manual')),
+      state TEXT NOT NULL CHECK (state IN ('assigned', 'running', 'review', 'accepted')),
+      attempt TEXT,
+      evidence_id INTEGER,
+      review_note TEXT,
+      UNIQUE (attempt)
+    );
+    CREATE INDEX IF NOT EXISTS product_task_device ON product_task_assignment(device_id, state);
+  `);
+  const assignmentById = db.prepare('SELECT * FROM product_task_assignment WHERE task_id = ?');
+  const assignmentsForDevice = db.prepare(`
+    SELECT a.* FROM product_task_assignment a JOIN task t ON t.task_id = a.task_id
+    WHERE a.device_id = ? AND a.state IN ('assigned', 'running')
+      AND t.lifecycle NOT IN ('done', 'canceled') ORDER BY t.created_at, a.task_id
+  `);
+
+  function view(record) {
+    const { attempt, ...assignment } = record;
+    const task = board.getTaskView(assignment.task_id);
+    return { ...assignment, task };
+  }
+
+  function readAssignment(taskId) {
+    const row = assignmentById.get(identifier(taskId, 'task_id'));
+    if (!row) throw new TeamError('TASK_NOT_FOUND', 'Task assignment was not found');
+    return row;
+  }
+
+  function deviceAssignment(identity, taskId) {
+    const row = readAssignment(taskId);
+    if (identity.accountId !== directory.accountId || identity.deviceId !== row.device_id) unauthorized();
+    const roster = directory.roster(identity);
+    if (!roster.agents.some((agent) => agent.agent_id === row.agent_id && agent.device_id === row.device_id
+        && (agent.role === 'member' || agent.role === 'subagent'))) unauthorized();
+    return row;
+  }
+
+  function activeAttempt(identity, body) {
+    const row = deviceAssignment(identity, body.task_id);
+    if (row.attempt === null || row.attempt !== body.attempt) conflict('This execution attempt is no longer current');
+    return row;
+  }
+
+  function assign(body) {
+    const requestId = identifier(body.request_id, 'request_id');
+    const agentId = identifier(body.agent_id, 'agent_id');
+    const title = assertNonEmptyString(body.title, 'title', 200);
+    const brief = body.brief == null || body.brief === '' ? '' : assertNonEmptyString(body.brief, 'brief', 4000);
+    const acceptance = body.acceptance == null || body.acceptance === ''
+      ? '' : assertNonEmptyString(body.acceptance, 'acceptance', 4000);
+    const runtime = body.runtime ?? 'manual';
+    if (!['codex', 'opencode', 'manual'].includes(runtime)) {
+      throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
+    }
+    const roster = directory.roster({ accountId: directory.accountId });
+    const lead = roster.agents.find((agent) => agent.role === 'lead');
+    const target = roster.agents.find((agent) => agent.agent_id === agentId && agent.role !== 'lead');
+    if (!lead || !target?.device_id || !roster.devices.some((device) => device.device_id === target.device_id)) {
+      throw new TeamError('INVALID_FIELD', 'A lead and a member on a paired device are required');
+    }
+    return board.tx(() => {
+      const { task, deduped } = board.createTask({
+        title, brief, acceptance,
+        blockedBy: body.blocked_by ?? [],
+        requestId: `product:${requestId}`,
+      }, lead.agent_id);
+      const prior = assignmentById.get(task.task_id);
+      if (prior) {
+        if (prior.agent_id !== agentId || prior.runtime !== runtime || task.title !== title
+            || task.brief !== brief || task.acceptance !== acceptance
+            || JSON.stringify(task.blockedBy) !== JSON.stringify(body.blocked_by ?? [])) {
+          conflict('This request ID is already used by a different assignment');
+        }
+        return { assignment: view(prior) };
+      }
+      if (deduped) conflict('This request ID is already used by another task');
+      db.prepare(`INSERT INTO product_task_assignment (task_id, device_id, agent_id, runtime, state)
+        VALUES (?, ?, ?, ?, 'assigned')`).run(task.task_id, target.device_id, agentId, runtime);
+      board.appendEvent('product.task.assigned', task.task_id, lead.agent_id, { agent_id: agentId, device_id: target.device_id });
+      return { assignment: view(readAssignment(task.task_id)) };
+    });
+  }
+
+  function claim(identity, body) {
+    return board.tx(() => {
+      const row = deviceAssignment(identity, body.task_id);
+      const task = board.getTaskView(row.task_id);
+      if (row.state === 'review' || row.state === 'accepted'
+          || (row.state === 'running' && task.lease_until > Date.now())) conflict('This assignment is already claimed or closed');
+      if (!taskReady(board.readAllTasks(), task)) {
+        throw new TeamError('BLOCKED_BY_DEPS', 'This assignment has unfinished task dependencies');
+      }
+      const attempt = randomUUID();
+      board.claimTask(row.task_id, row.agent_id, { leaseMs, identity: null, expectedRevision: task.version });
+      db.prepare(`UPDATE product_task_assignment SET state = 'running', attempt = ?, evidence_id = NULL
+        WHERE task_id = ?`).run(attempt, row.task_id);
+      return { assignment: view(readAssignment(row.task_id)), attempt, lease_ms: leaseMs };
+    });
+  }
+
+  function renew(identity, body) {
+    return board.tx(() => {
+      const row = activeAttempt(identity, body);
+      if (row.state !== 'running' || board.getTaskView(row.task_id).lease_until <= Date.now()) {
+        conflict('The execution lease has expired');
+      }
+      board.heartbeat(row.task_id, row.agent_id, { leaseMs, identity: null });
+      return { lease_ms: leaseMs };
+    });
+  }
+
+  function submit(identity, body) {
+    const output = Buffer.from(assertNonEmptyString(body.evidence, 'evidence', MAX_EVIDENCE_BYTES), 'utf8');
+    if (output.length > MAX_EVIDENCE_BYTES || !['pass', 'fail', 'unknown'].includes(body.outcome)) {
+      throw new TeamError('INVALID_FIELD', 'Evidence is too large or the outcome is unsupported');
+    }
+    return board.tx(() => {
+      const row = activeAttempt(identity, body);
+      if (row.state === 'review' || row.state === 'accepted') return { assignment: view(row) };
+      if (row.state !== 'running' || board.getTaskView(row.task_id).lease_until <= Date.now()) {
+        conflict('The execution lease has expired');
+      }
+      const evidence = board.reportEvidence(row.task_id, {
+        executed: true,
+        outcome: body.outcome,
+        note: body.note ?? 'Device execution evidence',
+        evidenceRef: blobRef(board.backend.putBlob(output).sha256),
+      }, row.agent_id);
+      db.prepare(`UPDATE product_task_assignment SET state = 'review', evidence_id = ? WHERE task_id = ?`)
+        .run(evidence.evidence_id, row.task_id);
+      return { assignment: view(readAssignment(row.task_id)) };
+    });
+  }
+
+  function review(body) {
+    const lead = directory.roster({ accountId: directory.accountId }).agents.find((agent) => agent.role === 'lead');
+    if (!lead) throw new TeamError('INVALID_FIELD', 'No lead agent is configured');
+    if (!['accept', 'return'].includes(body.decision)) {
+      throw new TeamError('INVALID_FIELD', 'decision must be accept or return');
+    }
+    return board.tx(() => {
+      const row = readAssignment(body.task_id);
+      if (row.state === 'accepted' && body.decision === 'accept' && body.evidence_id === row.evidence_id) {
+        return { assignment: view(row) };
+      }
+      if (row.state !== 'review' || body.evidence_id !== row.evidence_id) conflict('Evidence has changed or is not ready');
+      const note = body.note == null ? null : assertNonEmptyString(body.note, 'note', 2000);
+      if (body.decision === 'accept') {
+        const current = board.listEvidence(row.task_id).filter((entry) => entry.admissible === 1).at(-1);
+        if (current?.evidence_id !== row.evidence_id) conflict('The current evidence must be reviewed');
+        board.completeTask(row.task_id, lead.agent_id);
+        db.prepare(`UPDATE product_task_assignment SET state = 'accepted', review_note = ? WHERE task_id = ?`)
+          .run(note, row.task_id);
+      } else {
+        db.prepare(`UPDATE product_task_assignment SET state = 'assigned', attempt = NULL, review_note = ? WHERE task_id = ?`)
+          .run(note, row.task_id);
+        board.appendEvent('product.task.returned', row.task_id, lead.agent_id, { evidence_id: row.evidence_id, note });
+      }
+      return { assignment: view(readAssignment(row.task_id)) };
+    });
+  }
+
+  function details(taskId) {
+    const row = readAssignment(taskId);
+    const evidence = board.listEvidence(row.task_id).find((entry) => entry.evidence_id === row.evidence_id);
+    const content = evidence?.ref_sha256 ? board.backend.getBlob(evidence.ref_sha256)?.bytes.toString('utf8') : null;
+    return { assignment: view(row), evidence: evidence ? { ...evidence, content: content ?? null } : null };
+  }
+
+  function availableAssignments(identity) {
+    if (identity.accountId !== directory.accountId) unauthorized();
+    const allowedAgents = new Set(directory.roster(identity).agents
+      .filter((agent) => agent.device_id === identity.deviceId && agent.role !== 'lead')
+      .map((agent) => agent.agent_id));
+    const tasks = board.readAllTasks();
+    const now = Date.now();
+    return assignmentsForDevice.all(identity.deviceId)
+      .filter((item) => allowedAgents.has(item.agent_id))
+      .map(view)
+      .filter(({ task }) => taskReady(tasks, task) && (task.lease_until === null || task.lease_until <= now));
+  }
+
+  return {
+    'POST /team/tasks/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
+    'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => details(params.task_id) },
+    'POST /team/tasks/review': { auth: 'owner', handle: ({ body }) => review(body) },
+    'GET /worker/tasks': { auth: 'device', handle: ({ identity }) => ({ assignments: availableAssignments(identity) }) },
+    'POST /worker/tasks/claim': { auth: 'device', handle: ({ identity, body }) => claim(identity, body) },
+    'POST /worker/tasks/heartbeat': { auth: 'device', handle: ({ identity, body }) => renew(identity, body) },
+    'POST /worker/tasks/submit': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
+  };
+}

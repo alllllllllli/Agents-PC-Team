@@ -26,6 +26,7 @@ import path from 'node:path';
 
 import { DEFAULT_BLOB_RETENTION_MS } from './backend.js';
 import { describeErrorCode, TeamError } from './domain.js';
+import { createProductTaskRoutes } from './product_task_workflow.js';
 import { SessionIndexStore, validateSessionIndexIdentity } from './session_index_store.js';
 import { Board } from './store.js';
 import { TeamRegistry } from './team_registry.js';
@@ -127,9 +128,10 @@ function clientIp(req) {
  * 但内存与日志里不该出现明文密钥。指纹只做"同一个密钥归到同一个桶"，
  * 无法反推出密钥。没有密钥的请求归到 anon 桶（按 IP 区分）。
  */
-function callerKey(req, routeKey) {
+function callerKey(req, routeKey, productTaskRoute) {
   if (routeKey === 'POST /devices/pair') return 'pair|' + clientIp(req);
   const tokenHeader = SESSION_INDEX_ROUTES.has(routeKey) || TEAM_DEVICE_ROUTES.has(routeKey)
+    || productTaskRoute?.auth === 'device'
     ? 'x-team-device-token'
     : 'x-team-token';
   const raw = req.headers[tokenHeader];
@@ -844,6 +846,7 @@ export async function startBoardService(opts = {}) {
   const board = opts.board ?? new Board(opts.boardPath);
   const log = opts.logger ?? console;
   let teamRegistry = null;
+  let productTaskRoutes = {};
   let sessionIndexStore;
   const configuredDeviceAuthenticator = opts.sessionIndexAuthenticator;
   const ownsSessionIndexStore = opts.sessionIndexStore === undefined
@@ -854,6 +857,7 @@ export async function startBoardService(opts = {}) {
         accountId: opts.teamOwnerAccountId,
         now: opts.teamRegistryClock,
       });
+      productTaskRoutes = createProductTaskRoutes({ board, directory: teamRegistry });
     }
     sessionIndexStore = opts.sessionIndexStore ?? (
       ownsSessionIndexStore ? new SessionIndexStore(board.dbPath + '.session-index.sqlite') : null
@@ -965,16 +969,17 @@ export async function startBoardService(opts = {}) {
       const params = Object.fromEntries(url.searchParams.entries());
       method = req.method ?? 'GET';
       const routeKey = `${method} ${pathname}`;
+      const productTaskRoute = productTaskRoutes[routeKey];
       const isPairingRoute = routeKey === 'POST /devices/pair';
       const isTeamRoute = teamRegistry !== null
         && (isPairingRoute || TEAM_OWNER_ROUTES.has(routeKey) || TEAM_DEVICE_ROUTES.has(routeKey));
-      const knownRoute = isTeamRoute || BLOB_ROUTES.has(routeKey) || SESSION_INDEX_ROUTES.has(routeKey)
+      const knownRoute = productTaskRoute !== undefined || isTeamRoute || BLOB_ROUTES.has(routeKey) || SESSION_INDEX_ROUTES.has(routeKey)
         || routes[routeKey] !== undefined;
 
       // ── 限流（按调用方）──
       // GET /health 豁免：看门狗靠它判断服务存活，把探活限流掉会把"活着"误报成"死了"。
       if (knownRoute && routeKey !== 'GET /health') {
-        const limited = (isPairingRoute ? pairingLimiter : limiter).check(callerKey(req, routeKey), startedAt);
+        const limited = (isPairingRoute ? pairingLimiter : limiter).check(callerKey(req, routeKey, productTaskRoute), startedAt);
         if (limited !== null) {
           const err = new TeamError(
             'RATE_LIMITED',
@@ -1051,6 +1056,20 @@ export async function startBoardService(opts = {}) {
           teamRegistry.assertActive(identity);
           result = method === 'GET' ? teamRegistry.roster(identity) : teamRegistry.heartbeat(identity, body);
         }
+        status = 200;
+        return sendJson(res, 200, { ok: true, ...result });
+      }
+
+      if (productTaskRoute !== undefined) {
+        let identity;
+        if (productTaskRoute.auth === 'owner') requireAuth(req, 'write');
+        else identity = await authenticateDevice(req);
+        const body = method === 'POST' ? await readJson(req) : {};
+        if (body === null || typeof body !== 'object' || Array.isArray(body)) {
+          throw new TeamError('INVALID_INPUT', 'Request body must be an object');
+        }
+        if (identity !== undefined) teamRegistry.assertActive(identity);
+        const result = productTaskRoute.handle({ identity, params, body });
         status = 200;
         return sendJson(res, 200, { ok: true, ...result });
       }

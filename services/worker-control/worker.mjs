@@ -1,0 +1,156 @@
+import { spawn } from 'node:child_process';
+import { statSync } from 'node:fs';
+import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
+
+const runtimeNames = new Set(['codex', 'opencode']);
+const MAX_OUTPUT_BYTES = 28_000;
+
+export function deviceApi(endpoint, token) {
+  const base = new URL(endpoint);
+  const local = ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname);
+  if (base.username || base.password || base.search || base.hash || base.pathname !== '/'
+      || (base.protocol !== 'https:' && !(base.protocol === 'http:' && local))) {
+    throw new Error('Use an HTTPS coordination origin, or HTTP on loopback for development.');
+  }
+  if (typeof token !== 'string' || !token.trim()) throw new Error('A paired device token is required.');
+  return async (route, body) => {
+    const response = await fetch(new URL(route, base), {
+      method: body === undefined ? 'GET' : 'POST',
+      redirect: 'error',
+      signal: AbortSignal.timeout(8000),
+      headers: {
+        'x-team-device-token': token,
+        ...(body === undefined ? {} : { 'content-type': 'application/json' }),
+      },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    const data = await response.json();
+    if (!response.ok || !data.ok) {
+      const error = new Error(`Coordination request failed: ${data.error?.code ?? response.status}`);
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  };
+}
+
+export function runLocalRuntime({ assignment, executable, workspace, signal }) {
+  const { task, runtime, review_note: reviewNote } = assignment;
+  const prompt = [task.title, task.brief, `Acceptance criteria: ${task.acceptance}`,
+    reviewNote ? `Requested changes: ${reviewNote}` : '',
+    'Report what you actually did, what you verified, and any remaining failures.'].filter(Boolean).join('\n\n');
+  const args = runtime === 'codex'
+    ? ['exec', '--json', '--sandbox', 'read-only', '--skip-git-repo-check', '-']
+    : ['run', '--format', 'json', '--dir', workspace, '--', prompt];
+  return new Promise((resolve, reject) => {
+    // Local runtime authentication can come from its normal environment or profile.
+    const env = Object.fromEntries(Object.entries(process.env)
+      .filter(([key]) => !key.toUpperCase().startsWith('AGENTS_PC_TEAM_')));
+    const child = spawn(executable, args, {
+      cwd: workspace, env, shell: false, windowsHide: true, signal,
+      stdio: [runtime === 'codex' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+    });
+    let output = Buffer.alloc(0);
+    let errors = Buffer.alloc(0);
+    function retainTail(previous, chunk) {
+      return Buffer.concat([previous, chunk]).subarray(-MAX_OUTPUT_BYTES);
+    }
+    child.stdout.on('data', (chunk) => { output = retainTail(output, chunk); });
+    child.stderr.on('data', (chunk) => { errors = retainTail(errors, chunk); });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      const record = JSON.stringify({ runtime, exit_code: code, stdout: output.toString('utf8'), stderr: errors.toString('utf8') });
+      const evidence = Buffer.byteLength(record) <= 79_000
+        ? record : JSON.stringify({ runtime, exit_code: code, output_omitted: 'Runtime output exceeded the evidence limit' });
+      resolve({ outcome: code === 0 && output.length > 0 ? 'pass' : 'fail',
+        note: `${runtime} process exited with status ${code ?? 'unknown'}. Review evidence against the acceptance criteria.`,
+        evidence });
+    });
+    if (child.stdin) {
+      child.stdin.on('error', () => {});
+      child.stdin.end(prompt);
+    }
+  });
+}
+
+export async function runAssignedTask({ request, runtime, execute, onWarning = console.warn }) {
+  await request('/devices/heartbeat', {});
+  const { assignments } = await request('/worker/tasks');
+  const candidate = assignments.find((item) => item.runtime === runtime);
+  if (!candidate) return null;
+  const claim = await request('/worker/tasks/claim', { task_id: candidate.task_id });
+  const action = { task_id: candidate.task_id, attempt: claim.attempt };
+  const presence = { agent_id: candidate.agent_id, status: 'working', current_task_id: candidate.task_id };
+  const execution = new AbortController();
+  const renewals = new AbortController();
+  const stayOnline = async () => {
+    try {
+      while (true) {
+        await delay(claim.lease_ms / 4, undefined, { signal: renewals.signal });
+        await request('/worker/tasks/heartbeat', action);
+        await request('/devices/heartbeat', presence);
+      }
+    } catch (error) {
+      if (!renewals.signal.aborted) execution.abort(error);
+    }
+  };
+  const renewal = stayOnline();
+  try {
+    await request('/devices/heartbeat', presence);
+    let result;
+    try {
+      result = await execute({ assignment: claim.assignment, signal: execution.signal });
+    } catch (error) {
+      if (execution.signal.aborted) throw execution.signal.reason;
+      const failure = String(error?.code ?? error?.name ?? 'runtime failure');
+      result = { outcome: 'fail', note: 'The configured runtime failed to execute.', evidence: failure };
+    }
+    execution.signal.throwIfAborted();
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return (await request('/worker/tasks/submit', { ...action, ...result })).assignment;
+      } catch (error) {
+        if (attempt === 2 || (error.status >= 400 && error.status < 500)) throw error;
+        await delay(500 * (attempt + 1));
+      }
+    }
+  } finally {
+    renewals.abort();
+    await renewal;
+    await request('/devices/heartbeat', { agent_id: candidate.agent_id, status: 'idle', current_task_id: null })
+      .catch(() => onWarning('Could not clear device activity.'));
+  }
+}
+
+async function main(env) {
+  const runtime = env.AGENTS_PC_TEAM_WORKER_RUNTIME;
+  const executable = env.AGENTS_PC_TEAM_RUNTIME_BIN;
+  const workspace = env.AGENTS_PC_TEAM_WORKSPACE;
+  if (!runtimeNames.has(runtime) || !executable || !workspace || !path.isAbsolute(workspace)
+      || !statSync(workspace, { throwIfNoEntry: false })?.isDirectory()) {
+    throw new Error('Set WORKER_RUNTIME, RUNTIME_BIN and an existing absolute WORKSPACE using the AGENTS_PC_TEAM_ prefix.');
+  }
+  const request = deviceApi(env.AGENTS_PC_TEAM_ENDPOINT, env.AGENTS_PC_TEAM_DEVICE_TOKEN);
+  const once = process.argv.includes('--once');
+  do {
+    try {
+      const result = await runAssignedTask({ request, runtime, execute: (input) => runLocalRuntime({
+        ...input, executable, workspace, signal: AbortSignal.any([input.signal, AbortSignal.timeout(900_000)]),
+      }) });
+      if (result) console.log(`Submitted task ${result.task_id} for review.`);
+    } catch (error) {
+      if (once) throw error;
+      console.warn(error.message);
+    }
+    if (!once) await delay(6000);
+  } while (!once);
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main(process.env).catch((error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+}
