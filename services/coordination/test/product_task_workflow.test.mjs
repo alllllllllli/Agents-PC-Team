@@ -104,9 +104,6 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   const relay = { request_id: intake.request_id, message: 'The result is 42.' };
   await call('/team/requests/relay', relay, undefined, 409);
   assert.equal((await call(customerDetail, undefined, customerHeaders)).request.result, null);
-  const { assignment: dependent } = await call('/team/tasks/assign', {
-    ...spec, request_id: 'dependent-task', blocked_by: [taskId],
-  });
   const otherApi = deviceApi(endpoint(), other.token);
   assert.deepEqual((await otherApi('/worker/tasks')).assignments, []);
   await assert.rejects(otherApi('/worker/tasks/claim', { task_id: taskId }), { status: 401 });
@@ -114,18 +111,36 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   const workerApi = deviceApi(endpoint(), worker.token);
   assert.deepEqual((await workerApi('/worker/tasks')).assignments.map((item) => item.task_id), [taskId]);
   const expired = await workerApi('/worker/tasks/claim', { task_id: taskId });
+  await workerApi('/devices/heartbeat', { agent_id: 'member', status: 'working', current_task_id: taskId });
+  const reportedMember = async (route, headers) => (await call(route, undefined, headers))
+    .agents.find((agent) => agent.agent_id === 'member');
+  assert.equal((await reportedMember('/team/agents')).status, 'working');
   server.board.db.prepare('UPDATE task SET lease_until = ? WHERE task_id = ?').run(Date.now() - 1, taskId);
-  await assert.rejects(workerApi('/worker/tasks/heartbeat', { task_id: taskId, attempt: expired.attempt }), { status: 409 });
+  await server.close();
+  server = await start();
+  const reconnectedWorkerApi = deviceApi(endpoint(), worker.token);
+  await reconnectedWorkerApi('/devices/heartbeat', {});
+  for (const member of [
+    await reportedMember('/team/agents'),
+    await reportedMember('/team/roster', customerHeaders),
+  ]) {
+    assert.equal(member.status, 'idle');
+    assert.equal(member.current_task_id, null);
+  }
+  const { assignment: dependent } = await call('/team/tasks/assign', {
+    ...spec, request_id: 'dependent-task', blocked_by: [taskId], expected_device_id: worker.device_id,
+  });
+  await assert.rejects(reconnectedWorkerApi('/worker/tasks/heartbeat', { task_id: taskId, attempt: expired.attempt }), { status: 409 });
   let executed = 0;
-  const firstRun = await runAssignedTask({ request: workerApi, runtime: 'codex', execute: async () => {
+  const firstRun = await runAssignedTask({ request: reconnectedWorkerApi, runtime: 'codex', execute: async () => {
     executed++;
     return { evidence: '6 * 7 = 41', outcome: 'fail' };
   } });
   assert.equal(firstRun.state, 'review');
-  await assert.rejects(workerApi('/worker/tasks/submit', {
+  await assert.rejects(reconnectedWorkerApi('/worker/tasks/submit', {
     task_id: taskId, attempt: expired.attempt, evidence: 'Stale result', outcome: 'pass',
   }), { status: 409 });
-  assert.equal(await runAssignedTask({ request: workerApi, runtime: 'codex', execute: async () => assert.fail() }), null);
+  assert.equal(await runAssignedTask({ request: reconnectedWorkerApi, runtime: 'codex', execute: async () => assert.fail() }), null);
   await call('/team/tasks/review', { task_id: taskId, decision: 'accept', evidence_id: firstRun.evidence_id }, undefined, 409);
   await call('/team/tasks/review', { task_id: taskId, decision: 'return', evidence_id: firstRun.evidence_id, note: 'Recompute.' });
 

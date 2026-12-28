@@ -138,16 +138,31 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     deviceAssignment(identity, parent.task_id);
     const actor = directory.roster(identity).agents.find((agent) => agent.agent_id === parent.agent_id);
     if (actor?.role !== 'member') unauthorized();
-    if (parent.attempt !== attempt || !parentLeaseIsCurrent(parent, Date.now())) {
+    if (parent.attempt !== attempt || !leaseIsCurrent(parent, Date.now())) {
       conflict('The creating member must hold the current parent task lease');
     }
     return parent;
   }
 
-  function parentLeaseIsCurrent(parent, now) {
-    const task = board.getTask(parent.task_id);
-    return parent.state === 'running' && task.lifecycle === 'working'
-      && task.lease_owner === parent.agent_id && task.lease_until > now;
+  function leaseIsCurrent(assignment, now) {
+    const task = board.getTask(assignment.task_id);
+    return assignment.state === 'running' && task.lifecycle === 'working'
+      && task.lease_owner === assignment.agent_id && task.lease_until > now;
+  }
+
+  function teamRoster(identity) {
+    const roster = directory.roster(identity);
+    const now = Date.now();
+    const agents = roster.agents.map((agent) => {
+      if (agent.status !== 'working' || agent.current_task_id === null) return agent;
+      const assignment = assignmentById.get(agent.current_task_id);
+      // A device may report activity for work outside the product task board.
+      if (!assignment) return agent;
+      if (assignment.agent_id === agent.agent_id && assignment.device_id === agent.device_id
+          && leaseIsCurrent(assignment, now)) return agent;
+      return { ...agent, status: 'idle', current_task_id: null };
+    });
+    return { ...roster, agents };
   }
 
   function openChildren(taskId) {
@@ -213,7 +228,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     if (!['codex', 'opencode', 'manual'].includes(runtime)) {
       throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
     }
-    const roster = directory.roster({ accountId: directory.accountId });
+    const roster = teamRoster({ accountId: directory.accountId });
     const lead = roster.agents.find((agent) => agent.role === 'lead');
     const target = roster.agents.find((agent) => agent.agent_id === agentId && agent.role !== 'lead');
     if (!lead || !target?.device_id || !roster.devices.some((device) => device.device_id === target.device_id)) {
@@ -283,7 +298,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     const [uri] = configuredRefs([body.uri]);
     const authorize = () => {
       const row = activeAttempt(identity, body);
-      if (!parentLeaseIsCurrent(row, Date.now())) conflict('The execution lease has expired');
+      if (!leaseIsCurrent(row, Date.now())) conflict('The execution lease has expired');
       assertMemoryScope(row.task_id, [uri]);
     };
     authorize();
@@ -443,7 +458,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
         if (!child) return allowedAgents.has(item.agent_id);
         const parent = assignmentById.get(child.parent_task_id);
         return parent.device_id === identity.deviceId && allowedAgents.get(parent.agent_id) === 'member'
-          && parent.attempt === child.parent_attempt && parentLeaseIsCurrent(parent, now);
+          && parent.attempt === child.parent_attempt && leaseIsCurrent(parent, now);
       })
       .map(view)
       .filter(({ state, agent_id: agentId, task }) => taskReady(tasks, task)
@@ -460,7 +475,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     for (const child of activeSubagents.all()) {
       const parent = assignmentById.get(child.parent_task_id);
       if (members.get(child.parent_agent_id) !== child.device_id || parent.attempt !== child.parent_attempt
-          || !parentLeaseIsCurrent(parent, now) || !devices.has(child.device_id)) continue;
+          || !leaseIsCurrent(parent, now) || !devices.has(child.device_id)) continue;
       let status = 'idle';
       if (devices.get(child.device_id) !== 'online') status = 'offline';
       else if (child.state === 'review') status = 'waiting';
@@ -475,7 +490,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
   }
 
   const routes = {
-    'GET /team/agents': { auth: 'owner', handle: () => directory.roster({ accountId: directory.accountId }) },
+    'GET /team/agents': { auth: 'owner', handle: () => teamRoster({ accountId: directory.accountId }) },
     'POST /team/tasks/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/tasks/reassign': { auth: 'owner', handle: ({ body }) => reassign(body) },
     'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => details(params.task_id) },
@@ -490,5 +505,5 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     'POST /worker/subagents/review': { auth: 'device', handle: ({ identity, body }) => reviewSubagent(identity, body) },
     'POST /worker/subagents/cancel': { auth: 'device', handle: ({ identity, body }) => cancelSubagent(identity, body) },
   };
-  return { assign, routes, subagentsForRoster };
+  return { assign, routes, teamRoster, subagentsForRoster };
 }

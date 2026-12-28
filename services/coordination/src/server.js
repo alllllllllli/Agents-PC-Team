@@ -1069,7 +1069,7 @@ export async function startBoardService(opts = {}) {
           const body = method === 'POST' ? await readJson(req, 8192) : null;
           teamRegistry.assertActive(identity);
           if (method === 'GET') {
-            const roster = teamRegistry.roster(identity);
+            const roster = taskWorkflow.teamRoster(identity);
             result = { ...roster, agents: [...roster.agents, ...taskWorkflow.subagentsForRoster(roster)] };
           } else {
             result = teamRegistry.heartbeat(identity, body);
