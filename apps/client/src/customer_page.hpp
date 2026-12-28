@@ -2,6 +2,7 @@
 
 #include <QByteArray>
 #include <QFrame>
+#include <QJsonArray>
 #include <QJsonObject>
 #include <QPointer>
 #include <QUrl>
@@ -13,6 +14,7 @@ class QLabel;
 class QNetworkAccessManager;
 class QNetworkReply;
 class QPushButton;
+class QScrollArea;
 class QVBoxLayout;
 
 class CustomerPage final : public QFrame {
@@ -29,6 +31,7 @@ public:
 
 private:
     void read_requests(bool append, const QString& success_message = {});
+    void refresh_recent_requests();
     QWidget* request_card(const QJsonObject& request);
     void submit_request();
     void ask_clarification(const QString& request_id, const QString& latest_clarification_id);
@@ -47,13 +50,17 @@ private:
     QByteArray device_token_;
     QByteArray owner_token_;
     QPointer<QNetworkReply> active_reply_;
+    QPointer<QNetworkReply> refresh_reply_;
+    QJsonArray recent_requests_;
     qint64 cursor_{};
     bool owner_mode_{};
+    bool has_loaded_history_{};
     QLabel* status_{};
     QPushButton* submit_{};
     QPushButton* refresh_{};
     QPushButton* mode_{};
     QPushButton* next_{};
     QBoxLayout* actions_{};
+    QScrollArea* scroll_{};
     QVBoxLayout* requests_{};
 };

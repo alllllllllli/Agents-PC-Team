@@ -1,5 +1,6 @@
 #include "customer_page.hpp"
 
+#include <QApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFrame>
@@ -13,7 +14,9 @@
 #include <QNetworkRequest>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
+#include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
 #include <QVBoxLayout>
@@ -111,15 +114,15 @@ CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispa
     status_ = text_label({}, this);
     status_->setObjectName("muted");
     layout->addWidget(status_);
-    auto* scroll = new QScrollArea(this);
-    scroll->setWidgetResizable(true);
-    scroll->setFrameShape(QFrame::NoFrame);
-    auto* body = new QWidget(scroll);
+    scroll_ = new QScrollArea(this);
+    scroll_->setWidgetResizable(true);
+    scroll_->setFrameShape(QFrame::NoFrame);
+    auto* body = new QWidget(scroll_);
     requests_ = new QVBoxLayout(body);
     requests_->setContentsMargins(0, 0, 0, 0);
     requests_->setAlignment(Qt::AlignTop);
-    scroll->setWidget(body);
-    layout->addWidget(scroll, 1);
+    scroll_->setWidget(body);
+    layout->addWidget(scroll_, 1);
     next_ = new QPushButton("加载更早的需求", this);
     layout->addWidget(next_, 0, Qt::AlignLeft);
 
@@ -131,6 +134,10 @@ CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispa
         clear_requests();
         refresh();
     });
+    auto* refresh_timer = new QTimer(this);
+    refresh_timer->setInterval(15000);
+    connect(refresh_timer, &QTimer::timeout, this, [this] { refresh_recent_requests(); });
+    refresh_timer->start();
     set_status("在团队页配对此设备后，可以提交需求和查看结果。");
     update_controls();
 }
@@ -153,9 +160,17 @@ void CustomerPage::set_connection(const QUrl& service, const QString& account,
 }
 
 void CustomerPage::clear_requests() {
+    const auto prior_refresh = refresh_reply_;
+    refresh_reply_.clear();
+    if (prior_refresh) prior_refresh->abort();
+    recent_requests_ = {};
     cursor_ = 0;
+    has_loaded_history_ = false;
     while (auto* item = requests_->takeAt(0)) {
-        if (auto* widget = item->widget()) widget->deleteLater();
+        if (auto* widget = item->widget()) {
+            widget->hide();
+            widget->deleteLater();
+        }
         delete item;
     }
 }
@@ -218,11 +233,49 @@ void CustomerPage::read_requests(bool append, const QString& success_message) {
             return;
         }
         if (!append) clear_requests();
-        for (const auto& entry : requests.toArray()) {
+        const auto page = requests.toArray();
+        if (!append) recent_requests_ = page;
+        if (append) has_loaded_history_ = true;
+        for (const auto& entry : page) {
             if (entry.isObject()) requests_->addWidget(request_card(entry.toObject()));
         }
         cursor_ = next;
         set_status(!success_message.isEmpty() ? success_message : requests_->count() == 0 ? "暂无需求。" : QString());
+        update_controls();
+    });
+}
+
+void CustomerPage::refresh_recent_requests() {
+    if (!isVisible() || has_loaded_history_ || active_reply_ || refresh_reply_ || QApplication::activeModalWidget()) return;
+    const auto token = owner_mode_ ? owner_token_ : device_token_;
+    if (service_.isEmpty() || token.isEmpty()) return;
+
+    const auto path = owner_mode_ ? QString("/team/requests") : QString("/customer/requests");
+    auto* reply = network_.get(customer_request(service_, path, token, owner_mode_));
+    refresh_reply_ = reply;
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        const auto object = QJsonDocument::fromJson(reply->readAll()).object();
+        const auto error = reply_error(*reply, object);
+        reply->deleteLater();
+        if (refresh_reply_ != reply) return;
+        refresh_reply_.clear();
+        if (!error.isEmpty() || !isVisible() || active_reply_ || has_loaded_history_ || QApplication::activeModalWidget()
+            || !object.value("requests").isArray()) return;
+
+        const auto page = object.value("requests").toArray();
+        if (page == recent_requests_) return;
+        auto* scroll_bar = scroll_->verticalScrollBar();
+        const auto position = scroll_bar->value();
+        const bool empty = requests_->count() == 0;
+        clear_requests();
+        recent_requests_ = page;
+        cursor_ = object.value("next_cursor").toInteger();
+        for (const auto& entry : page) {
+            if (entry.isObject()) requests_->addWidget(request_card(entry.toObject()));
+        }
+        requests_->activate();
+        scroll_bar->setValue(position);
+        if (empty && status_->text() == "暂无需求。") set_status({});
         update_controls();
     });
 }
