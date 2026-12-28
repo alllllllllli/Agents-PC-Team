@@ -9,6 +9,13 @@ import { runMemberWithSubagents } from './subagent-runner.mjs';
 
 const runtimeNames = new Set(['codex', 'opencode']);
 const MAX_OUTPUT_BYTES = 28_000;
+const codexDecisionFlags = [
+  '--ignore-user-config', '--ignore-rules', '-c', 'approval_policy="never"', '-c', 'web_search="disabled"',
+  '--disable', 'memories', '--disable', 'multi_agent', '--disable', 'multi_agent_v2',
+  '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'shell_snapshot',
+  '--disable', 'browser_use', '--disable', 'in_app_browser', '--disable', 'computer_use',
+  '--disable', 'apps', '--disable', 'plugins', '--disable', 'hooks',
+];
 
 export function deviceApi(endpoint, token) {
   return coordinationApi(endpoint, token, 'x-team-device-token');
@@ -55,9 +62,7 @@ export function runLocalRuntime({ assignment, executable, workspace, signal, ins
   const useStdin = codex || decisionOnly || Boolean(memory?.length);
   const args = codex
     ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
-      ...(decisionOnly ? ['--ignore-user-config', '--ignore-rules', '--no-read-memories', '--no-subagents',
-        '--web-search', 'disabled', '-c', 'approval_policy="never"', '--disable', 'shell_tool',
-        '--disable', 'unified_exec', '--disable', 'browser_use', '--disable', 'in_app_browser'] : []), '-']
+      ...(decisionOnly ? codexDecisionFlags : []), '-']
     : decisionOnly ? ['--standalone', 'run', '--archived', '--format', 'json']
       : useStdin ? ['run', '--format', 'json'] : ['run', '--format', 'json', '--', prompt];
   return new Promise((resolve, reject) => {

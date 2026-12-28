@@ -1,12 +1,41 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { advanceRequest, createCoordinationCycle } from '../../worker-control/coordinate.mjs';
+import { advanceRequest, createCoordinationCycle, runtimeDecision } from '../../worker-control/coordinate.mjs';
 import { coordinationApi, deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
+
+test('Codex decisions start with configuration overrides accepted by the CLI', async (t) => {
+  const workspace = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-codex-decision-'));
+  t.after(() => rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
+  // The Node executable runs the fixture named exec with the same arguments as Codex.
+  await writeFile(path.join(workspace, 'exec'), `
+    const assert = require('node:assert/strict');
+    const args = process.argv.slice(2);
+    const valuesFor = (option) => args.flatMap((arg, index) => arg === option ? [args[index + 1]] : []);
+    assert.deepEqual(valuesFor('-c'), ['approval_policy="never"', 'web_search="disabled"']);
+    for (const feature of ['memories', 'multi_agent', 'shell_tool', 'apps', 'plugins']) {
+      assert.ok(valuesFor('--disable').includes(feature));
+    }
+    for (const unsupported of ['--web-search', '--no-read-memories', '--no-subagents']) {
+      assert.ok(!args.includes(unsupported));
+    }
+    assert.ok(args.includes('--ignore-user-config'));
+    assert.ok(args.includes('--ignore-rules'));
+    assert.equal(args.at(-1), '-');
+    process.stdin.resume();
+    process.stdin.on('end', () => {
+      console.log(JSON.stringify({ type: 'item.completed', item: {
+        type: 'agent_message', text: JSON.stringify({ decision: 'ready' }),
+      } }));
+    });
+  `);
+  assert.deepEqual(await runtimeDecision({ runtime: 'codex', role: 'Customer service', context: {},
+    executable: process.execPath, workspace }), { decision: 'ready' });
+});
 
 test('coordinator clarifies, dispatches, reviews, and replies against current service state', async (t) => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-automation-test-'));
