@@ -41,6 +41,8 @@ On Windows, choose **在 Codex 中打开…** on a local Codex card to resume th
 
 Choose **在 OpenCode 中打开…** on a local OpenCode session to open it through the installed desktop app's `opencode://session/<id>` handler. This action is available for `ses_` entries. On Windows, the Qt button launched OpenCode with the fixture session link, and OpenCode opened that test session when given the same link in its regular profile. OpenCode drafts and the other sources remain available for index browsing. If the OpenCode desktop process holds the database lock, refresh after closing OpenCode to read new entries.
 
+A Windows check with OpenCode CLI 2.6.7 reproduced a locked desktop index after a seven-second SQLite wait. The app's `GET /api/session` command still worked during that check, but it listed 104 sessions while the desktop index contained 21 of those session IDs. The coordination service retains prior OpenCode records when the SQLite scan fails. Using the CLI as a fallback under the same source would require reconciling both lists before either could safely mark missing sessions as deleted.
+
 The index routes are `POST /session-index/sync` for ordered, idempotent device batches and `GET /session-index/changes?cursor=...&limit=...` for account-scoped pages. The service stores indexes in a dedicated SQLite database beside the coordination database. Route coverage includes account isolation, cursors, and tombstones. The Windows Qt client has also been verified against the local coordination service using device pairing.
 
 ## Implemented boundary
