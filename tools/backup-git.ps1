@@ -31,7 +31,9 @@ if (-not (Test-Path -LiteralPath $bundle)) {
 }
 
 Invoke-RepositoryGit bundle verify $bundleToVerify | Out-Null
-Invoke-RepositoryGit clone --quiet --branch $tag --config advice.detachedHead=false $bundleToVerify $restoreDirectory
+Invoke-RepositoryGit clone --quiet --no-checkout $bundleToVerify $restoreDirectory
+& git -C $restoreDirectory checkout --quiet --detach $commit
+if ($LASTEXITCODE -ne 0) { throw "Could not check out commit $commit from the bundle." }
 $restoredCommit = (& git -C $restoreDirectory rev-parse --verify HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or $restoredCommit -ne $commit) {
     throw "Restored commit differs from $commit."
