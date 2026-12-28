@@ -92,7 +92,7 @@ The coordinator gives the customer request and its clarification history to the 
 
 Run the command after a worker has submitted evidence to have the lead review it. The coordinator can return it once with a reason. Later returns or review of large evidence remain available in Qt. Acceptance enables customer service to draft and publish the reply from the accepted evidence. A rerun after an interrupted reply resumes from the accepted result. A completed request is skipped. The manual operations above can be used at any point.
 
-For continuous coordination, start the same command with `--watch` on the team host. It processes new requests, answered clarifications, and submitted or accepted evidence while the process is running. The service persists these stages, so a restarted coordinator can pick them up again. A request waiting for an answer stays out of the queue. When a decision requires owner attention, the running process leaves that request on its current state until the state changes. Use Ctrl+C to stop the coordinator.
+For continuous coordination, start the same command with `--watch` on the team host. It processes new requests, answered clarifications, and submitted or accepted evidence while the process is running. The service persists these stages, so a restarted coordinator can pick them up again. If the queue is temporarily unavailable, the running coordinator reports `queue_unavailable` and retries after 60 seconds. A request waiting for an answer stays out of the queue. When a decision requires owner attention, the running process leaves that request on its current state until the state changes. Use Ctrl+C to stop the coordinator.
 
 ```powershell
 node services/worker-control/coordinate.mjs --watch
@@ -105,6 +105,8 @@ From `services/coordination`, run `node --test test/customer_intake.test.mjs tes
 A Windows integration run with OpenCode 2.6.7 and the local service verified the CLI flow with separate paired customer and worker identities. The coordinator asked for the missing second factor, assigned a task after the customer answered, reviewed the worker's evidence, and sent the customer the result `42`. Rerunning the command kept the completed request and reply.
 
 The continuous coordinator also completed this workflow using one running `--watch` process. It waited for the customer to supply the second factor and for the worker to submit real OpenCode evidence before publishing `42`. The next queue pass preserved the reply and the single assignment.
+
+On revision `895588b`, a Windows OpenCode 2.6.7 `--watch` process issued a clarification and detected an outage when the local coordination service stopped. After the service restarted on the same port with its existing SQLite data, the original paired customer answered the original question. The same coordinator process assigned one task to the original paired worker, accepted its OpenCode evidence, and returned `42`. A further poll preserved the task ID and published reply.
 
 On revision `977dd6b`, the Windows Codex 0.180.0-alpha.5.1 coordinator used an explicitly configured Responses API provider. Against the local service, its CLI asked for the missing factor, assigned the answered request to a separate paired Codex worker, reviewed the worker's passing evidence, and published `42`. Replaying the command preserved the task and reply. The two paired test identities ran on one Windows host.
 
