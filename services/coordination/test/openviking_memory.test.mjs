@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { deviceApi } from '../../worker-control/worker.mjs';
+import { deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
 
 test('OpenViking grants follow the executing lease and only a subset can be delegated', async (t) => {
@@ -92,4 +92,41 @@ test('OpenViking grants follow the executing lease and only a subset can be dele
   assert.equal(newClaim.assignment.memory_refs, undefined);
   await assert.rejects(otherApi('/worker/tasks/memory', { ...read, attempt: newClaim.attempt }), { status: 401 });
   assert.equal(calls.length, 2);
+
+  await owner('/team/tasks/assign', { ...proposal, request_id: 'worker-memory', runtime: 'codex',
+    memory_refs: [resource, ungranted] });
+  const prompts = [];
+  let childTaskId;
+  const result = await runAssignedTask({ request: memberApi, runtime: 'codex', delegate: true,
+    execute: async ({ assignment: work, memory, instructions }) => {
+      prompts.push(memory.map(({ uri }) => uri));
+      let output;
+      if (work.parent_task_id) {
+        childTaskId = work.task_id;
+        output = 'Reviewed project fact: 42.';
+      } else if (instructions.includes('"delegate"')) {
+        output = JSON.stringify({ delegate: [{ name: 'Verifier', title: 'Verify fact', brief: 'Use the reference.',
+          acceptance: 'State the fact.', memory_refs: [resource] }] });
+      } else {
+        output = JSON.stringify({ reviews: [{ task_id: childTaskId, decision: 'accept', note: 'Matches the request.' }],
+          outcome: 'pass', evidence: 'Verified project fact: 42.' });
+      }
+      return { outcome: 'pass', evidence: JSON.stringify({ result: output }) };
+    },
+  });
+  assert.equal(result.state, 'review');
+  assert.deepEqual(prompts, [[ungranted, resource], [resource], [ungranted, resource]]);
+
+  const { assignment: transferable } = await owner('/team/tasks/assign', {
+    ...proposal, request_id: 'transfer-memory-task', memory_refs: [ungranted],
+  });
+  const transfer = { task_id: transferable.task_id, agent_id: 'other', memory_refs: [resource] };
+  await owner('/team/tasks/reassign', transfer);
+  await owner('/team/tasks/reassign', transfer);
+  await owner('/team/tasks/reassign', { ...transfer, memory_refs: [ungranted] }, 409);
+  const transferred = await otherApi('/worker/tasks/claim', { task_id: transferable.task_id });
+  assert.deepEqual(transferred.assignment.memory_refs, [resource]);
+  assert.equal((await otherApi('/worker/tasks/memory', {
+    task_id: transferable.task_id, attempt: transferred.attempt, uri: resource,
+  })).content, 'Project fact: 42');
 });

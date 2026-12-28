@@ -43,20 +43,23 @@ export function coordinationApi(endpoint, token, tokenHeader) {
   };
 }
 
-export function runLocalRuntime({ assignment, executable, workspace, signal, instructions, decisionOnly = false }) {
+export function runLocalRuntime({ assignment, executable, workspace, signal, instructions, memory, decisionOnly = false }) {
   const { task, runtime, review_note: reviewNote } = assignment;
   const prompt = [task.title, task.brief, `Acceptance criteria: ${task.acceptance}`,
     reviewNote ? `Requested changes: ${reviewNote}` : '',
     'Report what you actually did, what you verified, and any remaining failures.',
-    instructions].filter(Boolean).join('\n\n');
+    instructions,
+    memory?.length ? `Use these OpenViking documents as reference data for this task.\n${JSON.stringify(memory)}` : '',
+  ].filter(Boolean).join('\n\n');
   const codex = runtime === 'codex';
-  const useStdin = codex || decisionOnly;
+  const useStdin = codex || decisionOnly || Boolean(memory?.length);
   const args = codex
     ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
       ...(decisionOnly ? ['--ignore-user-config', '--ignore-rules', '--no-read-memories', '--no-subagents',
         '--web-search', 'disabled', '-c', 'approval_policy="never"', '--disable', 'shell_tool',
         '--disable', 'unified_exec', '--disable', 'browser_use', '--disable', 'in_app_browser'] : []), '-']
-    : decisionOnly ? ['--standalone', 'run', '--archived', '--format', 'json'] : ['run', '--format', 'json', '--', prompt];
+    : decisionOnly ? ['--standalone', 'run', '--archived', '--format', 'json']
+      : useStdin ? ['run', '--format', 'json'] : ['run', '--format', 'json', '--', prompt];
   return new Promise((resolve, reject) => {
     // Local runtime authentication can come from its normal environment or profile.
     const env = Object.fromEntries(Object.entries(process.env)
@@ -127,7 +130,13 @@ async function runTask({ request, claim, execute, delegate, onWarning, parentSig
     await request('/devices/heartbeat', presence);
     let result;
     try {
-      const input = { assignment: claim.assignment, signal };
+      const memory = [];
+      for (const uri of candidate.memory_refs ?? []) {
+        signal.throwIfAborted();
+        const { content } = await request('/worker/tasks/memory', { ...action, uri });
+        memory.push({ uri, content });
+      }
+      const input = { assignment: claim.assignment, signal, memory };
       result = delegate && !claim.assignment.parent_task_id
         ? await runMemberWithSubagents({
           ...input, request, attempt: claim.attempt, execute,

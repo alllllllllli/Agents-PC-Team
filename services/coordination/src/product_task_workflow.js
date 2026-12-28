@@ -397,6 +397,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
 
   function reassign(body) {
     const agentId = identifier(body.agent_id, 'agent_id');
+    const refs = configuredRefs(body.memory_refs);
     const roster = directory.roster({ accountId: directory.accountId });
     const lead = roster.agents.find((agent) => agent.role === 'lead');
     const target = roster.agents.find((agent) => agent.agent_id === agentId && agent.role !== 'lead');
@@ -411,6 +412,9 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
         conflict('Only a task awaiting execution can be reassigned');
       }
       if (row.state === 'assigned' && row.agent_id === agentId && row.device_id === target.device_id) {
+        if (Object.hasOwn(body, 'memory_refs') && JSON.stringify(memoryRefs(row.task_id)) !== JSON.stringify(refs)) {
+          conflict('This assignment has already been transferred with different memory references');
+        }
         return { assignment: view(row) };
       }
       if (task.lease_until > Date.now()) conflict('The previous execution lease is still active');
@@ -418,6 +422,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       clearMemory.run(row.task_id);
       db.prepare(`UPDATE product_task_assignment SET agent_id = ?, device_id = ?, state = 'assigned',
         attempt = NULL, evidence_id = NULL WHERE task_id = ?`).run(agentId, target.device_id, row.task_id);
+      for (const uri of refs) grantMemory.run(row.task_id, uri);
       board.appendEvent('product.task.reassigned', row.task_id, lead.agent_id, {
         previous_agent_id: row.agent_id, previous_device_id: row.device_id, agent_id: agentId, device_id: target.device_id,
       });
