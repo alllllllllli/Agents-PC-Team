@@ -50,6 +50,8 @@ Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
 
 The adapter follows the Sakura v4 client in the dsh-Go fork, branch `codex/sakura-frp-relay`, commit `9d4a3379fa1aac9875b070ac6a5143d9f081dc87`. Local tests cover the API request shapes and coordination probe. Live verification requires a Sakura tunnel pointing to an Agents-PC Team deployment.
 
+Run `account` and `tunnels` before creating the project tunnel to check the account's tunnel quota and identify a free slot. On the development machine, the authenticated Sakura API listed two existing tunnels against a quota of two, with no Agents-PC Team tunnel. Public acceptance can proceed once there is a slot for the project or an existing tunnel has been designated for it. Record the final HTTPS origin and verify it from both clients using the [acceptance guide](acceptance.md).
+
 ## Revoke a paired device
 
 In the Qt client, open **团队**, select the device under **设备**, and choose **撤销设备配对…**. Confirm the device name and enter the owner token when prompted. The coordination service removes the device from the roster and rejects its old token. Revoking the device running the client also clears its local pairing. To reconnect a revoked device, generate a new pairing code. The service gives the device a new device ID when it pairs again.
