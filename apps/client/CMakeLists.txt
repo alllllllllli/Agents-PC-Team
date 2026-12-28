@@ -23,8 +23,8 @@ target_link_libraries(agents_pc_team_client PRIVATE
 )
 
 if(ANDROID)
-    cmake_path(ABSOLUTE_PATH OPENSSL_ROOT_DIR BASE_DIRECTORY "${CMAKE_SOURCE_DIR}"
-        NORMALIZE OUTPUT_VARIABLE android_openssl_root)
+    set(android_openssl_root "${OPENSSL_ROOT_DIR}")
+    cmake_path(ABSOLUTE_PATH android_openssl_root BASE_DIRECTORY "${CMAKE_SOURCE_DIR}" NORMALIZE)
     set(android_openssl_dir "${android_openssl_root}/${CMAKE_ANDROID_ARCH_ABI}")
     if(NOT EXISTS "${android_openssl_dir}/libcrypto_3.so")
         set(android_openssl_dir "${android_openssl_root}")
