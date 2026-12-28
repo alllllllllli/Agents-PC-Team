@@ -15,13 +15,13 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 
 - Compare the proposed identity, device, task, lease, event, and evidence fields with current upstream source models.
 - Resolve conflicts with explicit migration decisions.
-- Verify Android session discovery for the four supported sources. Windows reads OpenCode and WorkBuddy metadata through read-only SQLite connections, and the Android emulator has persisted the remote session index and cursor through QSQLITE.
+- Verify Android session discovery for the four supported sources. Windows reads OpenCode and WorkBuddy metadata through read-only SQLite connections. An Android 14 emulator received and persisted all four source types from a Windows fixture scan.
 - The service supports one owner, paired devices, and preconfigured device tokens. Cover device revocation and credential recovery in the deployment check.
 - Finish versioned snapshot encoding for session-source status. Read session IDs, source status, and timestamps, and keep database paths and session content out of the shared contract.
 - Sync tracks scan completeness per source. A partial scan can upload records it found. Deletion markers require a complete scan of the same source.
 - Sync session ID, source, stable device ID, revision hint, size, and update time. Keep local paths and conversation contents on their source devices.
 - Verify that Windows and Android clients signed into one account see both devices' session indexes and that another account sees neither.
-- Client-side paged `GET /session-index/changes` support is implemented with account-isolated SQLite caching, cursor checks, and deletion markers. The Android emulator retrieved a test Windows device's index after pairing. Real Android source discovery and bidirectional sync remain open.
+- Client-side paged `GET /session-index/changes` support includes account-isolated SQLite caching, cursor checks, and deletion markers. Genuine Android session discovery and bidirectional sync with a physical device remain open.
 - A repeatable local service smoke test verifies health, registered device authentication, index upload, same-account cross-device retrieval, and isolation of a second account. Run `npm run smoke` from `services/coordination`.
 
 ## Milestone 3: Durable control plane and worker path
@@ -43,21 +43,21 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 - The Windows task detail can reassign a task after the old worker's lease expires. The same task moves to the new device queue.
 - Exercise disconnect, reconnect, lease expiry, retry, and reassignment behavior.
 - The Qt client has customer intake, a lead-agent task view, and a team tree with member ancestry, device, task, and presence. The coordinator can run continuously to clarify new requests, dispatch to available members, review evidence, and publish results. See [Customer intake](customer-intake.md).
-- The Windows OpenCode coordinator ran continuously through clarification, device execution, review, and reply. In a separate run, the Android emulator submitted a request through the native client and received the result after Windows Qt dispatch, execution by the installed Codex CLI, and Windows Qt acceptance.
+- The Windows OpenCode coordinator ran continuously through clarification, device execution, review, and reply. The Codex coordinator and worker also completed those steps using separate paired identities on the same Windows host. In a separate run, the Android emulator submitted a request through the native client and received the result after Windows Qt dispatch, execution by the installed Codex CLI, and Windows Qt acceptance.
 
 ## Milestone 5: Runtime adapters, temporary subagents, and shared memory
 
 - Temporary subagents have bounded execution leases and parent-child lineage. A fixed member can dispatch them, review their evidence, and submit its parent result to the lead. The local OpenCode worker has completed that flow. See [Temporary subagents](temporary-subagents.md).
 - Task owners can grant individual OpenViking documents through the assignment API and the Qt dispatch dialogs. The automated coordinator can select exact references from the owner's approved catalog. Fixed members may delegate a subset to temporary subagents, and the service enforces the current execution lease. A paired worker retrieved a live document. See [OpenViking task references](shared-memory.md).
 - Display subagent ownership and progress in the same team view.
-- Add Codex, OpenCode, DeepSeek Harness, and WorkBuddy source adapters as their local or supported APIs are confirmed.
+- Validate supported Android export or API routes for Codex, OpenCode, DeepSeek Harness, and WorkBuddy. The Windows client already scans all four sources.
 
 ## Milestone 6: Sakura FRP connectivity and release readiness
 
 - Finish module-level migration and remove duplicate representations where compatibility permits.
 - The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. Verify upgrade and recovery against the live deployment.
 - Publish a product-level quick start and contribution guide.
-- Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. The service can terminate HTTPS directly. Local verification covered certificate validation, device pairing, and heartbeat. Verify a dedicated Sakura endpoint from Windows and Android.
+- Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. The service can terminate HTTPS directly. Local verification covered certificate validation, device pairing, and heartbeat. The development account reported two existing tunnels and a quota of two. Public verification needs a slot for the project or an existing tunnel designated for it.
 - Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
 
 ## Completion criteria for implementation milestones
