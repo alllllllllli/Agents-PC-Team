@@ -428,11 +428,17 @@ private:
         team_detail_->setWordWrap(true);
         team_detail_->setTextFormat(Qt::PlainText);
         team_detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        revoke_device_button_ = new QPushButton("撤销设备配对…", page);
+        revoke_device_button_->setMinimumHeight(36);
+        revoke_device_button_->hide();
+        connect(revoke_device_button_, &QPushButton::clicked, this, [this] { revoke_device(); });
         connect(team_roster_, &QTreeWidget::currentItemChanged, this,
                 [this](QTreeWidgetItem* item) {
             team_detail_->setText(item ? item->data(0, Qt::UserRole + 1).toString() : QString{});
+            revoke_device_button_->setVisible(item && !item->data(0, Qt::UserRole + 2).toString().isEmpty());
         });
         layout->addWidget(team_detail_);
+        layout->addWidget(revoke_device_button_, 0, Qt::AlignLeft);
         return page;
     }
 
@@ -440,6 +446,96 @@ private:
         team_roster_->clear();
         team_roster_->hide();
         team_detail_->clear();
+        revoke_device_button_->hide();
+        roster_device_id_.clear();
+    }
+
+    void revoke_device() {
+        const auto* item = team_roster_->currentItem();
+        if (item == nullptr) return;
+        const auto device_id = item->data(0, Qt::UserRole + 2).toString();
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        const auto device_token = session_token_input_->text().trimmed().toUtf8();
+        const auto current_device_id = roster_device_id_;
+        if (device_id.isEmpty() || endpoint.isEmpty() || endpoint != credential_endpoint_ || device_token.isEmpty()) return;
+
+        const auto owner_token = endpoint == owner_credential_endpoint_ ? token_input_->text().trimmed().toUtf8()
+                                                                       : QByteArray{};
+        QDialog dialog(this);
+        dialog.setWindowTitle("撤销设备配对");
+        QFormLayout form(&dialog);
+        QLabel device(item->text(0), &dialog);
+        device.setWordWrap(true);
+        device.setTextFormat(Qt::PlainText);
+        form.addRow("设备", &device);
+        QLabel detail(device_id == current_device_id
+            ? "此设备需要新的配对码才能重新连接。" : "该设备需要新的配对码才能重新连接。", &dialog);
+        detail.setWordWrap(true);
+        form.addRow(&detail);
+        QLineEdit secret(&dialog);
+        secret.setAccessibleName("拥有者服务密钥");
+        secret.setEchoMode(QLineEdit::Password);
+        if (owner_token.isEmpty()) form.addRow("拥有者服务密钥", &secret);
+        else secret.hide();
+        QPushButton cancel("取消", &dialog);
+        QPushButton revoke("撤销配对", &dialog);
+        revoke.setAutoDefault(false);
+        revoke.setEnabled(!owner_token.isEmpty());
+        form.addRow(&cancel, &revoke);
+        connect(&secret, &QLineEdit::textChanged, &dialog, [&](const QString& value) {
+            revoke.setEnabled(!value.trimmed().isEmpty());
+        });
+        connect(&cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
+        connect(&revoke, &QPushButton::clicked, &dialog, &QDialog::accept);
+        const auto connection_matches = [this, endpoint, device_token] {
+            return endpoint == device_service_url(endpoint_input_->text()) && endpoint == credential_endpoint_
+                && device_token == session_token_input_->text().trimmed().toUtf8();
+        };
+        if (dialog.exec() != QDialog::Accepted || !connection_matches()) return;
+        if (!owner_token.isEmpty() && (endpoint != owner_credential_endpoint_
+            || owner_token != token_input_->text().trimmed().toUtf8())) {
+            team_state_->setText("拥有者服务密钥已更改，请重新打开撤销窗口。");
+            return;
+        }
+
+        const auto token = owner_token.isEmpty() ? secret.text().trimmed().toUtf8() : owner_token;
+        const QJsonObject body{{"device_id", device_id}};
+        revoke_device_button_->setEnabled(false);
+        team_state_->setText("正在撤销设备配对…");
+        auto* reply = network_->post(task_request(endpoint, "/devices/revoke", token),
+                                     QJsonDocument(body).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this,
+                [this, endpoint, device_id, current_device_id, reply, connection_matches] {
+            revoke_device_button_->setEnabled(true);
+            const auto result = read_device_reply(reply);
+            if (!result.error.isEmpty() || !result.body.value("revoked").toBool()
+                || result.body.value("device_id").toString() != device_id) {
+                if (connection_matches()) {
+                    team_state_->setText(result.error.isEmpty() ? QString("无法确认设备已撤销，请刷新名册核对。")
+                        : "撤销设备配对失败：" + result.error);
+                }
+                return;
+            }
+
+            const auto saved = read_paired_device(endpoint);
+            const bool removed = !saved || saved->device_id != device_id || forget_paired_device(endpoint);
+            QSettings settings;
+            if (device_service_url(settings.value("coordination/endpoint").toString()) == endpoint
+                && settings.value("sessionIndex/deviceId").toString() == device_id) {
+                settings.remove("sessionIndex/accountId");
+                settings.remove("sessionIndex/deviceId");
+            }
+            if (!connection_matches()) return;
+            if (device_id == current_device_id) {
+                session_account_input_->clear();
+                session_device_input_->clear();
+                session_token_input_->clear();
+                team_state_->setText(removed ? QString("此设备的配对已撤销，请重新配对。")
+                    : QString("配对已撤销，但系统未能删除缓存凭证。重新配对后会覆盖该凭证。"));
+                return;
+            }
+            refresh_team_roster(true);
+        });
     }
 
     void issue_pairing_code(QPushButton* button) {
@@ -691,7 +787,11 @@ private:
     }
 
     void refresh_team_roster(bool requested) {
-        if (roster_request_in_progress_ || pairing_in_progress_) return;
+        if (pairing_in_progress_) return;
+        if (roster_request_in_progress_) {
+            roster_refresh_pending_ |= requested;
+            return;
+        }
         const auto endpoint = device_service_url(endpoint_input_->text());
         const auto token = session_token_input_->text().trimmed().toUtf8();
         if (endpoint.isEmpty() || token.isEmpty() || endpoint != credential_endpoint_) {
@@ -712,18 +812,19 @@ private:
         connect(heartbeat, &QNetworkReply::finished, this, [this, heartbeat, endpoint, token, still_current] {
             const auto heart_result = read_device_reply(heartbeat);
             if (!still_current()) {
-                roster_request_in_progress_ = false;
+                finish_team_roster_refresh();
                 return;
             }
             if (!heart_result.error.isEmpty()) {
-                roster_request_in_progress_ = false;
+                finish_team_roster_refresh();
                 clear_team_roster();
                 team_state_->setText("设备连接失败：" + heart_result.error);
                 return;
             }
+            const auto device_id = heart_result.body.value("device_id").toString();
             auto* reply = network_->get(device_request(endpoint, "/team/roster", token));
-            connect(reply, &QNetworkReply::finished, this, [this, reply, still_current] {
-                roster_request_in_progress_ = false;
+            connect(reply, &QNetworkReply::finished, this, [this, reply, still_current, device_id] {
+                finish_team_roster_refresh();
                 const auto result = read_device_reply(reply);
                 if (!still_current()) return;
                 if (!result.error.isEmpty()) {
@@ -739,8 +840,17 @@ private:
                     return;
                 }
                 render_team_roster(devices.toArray(), agents.toArray());
+                roster_device_id_ = device_id;
             });
         });
+    }
+
+    void finish_team_roster_refresh() {
+        roster_request_in_progress_ = false;
+        if (roster_refresh_pending_) {
+            roster_refresh_pending_ = false;
+            QTimer::singleShot(0, this, [this] { refresh_team_roster(true); });
+        }
     }
 
     void render_team_roster(const QJsonArray& devices, const QJsonArray& agents) {
@@ -766,6 +876,7 @@ private:
                 last_seen > 0 ? QDateTime::fromMSecsSinceEpoch(last_seen).toLocalTime()
                     .toString("yyyy-MM-dd HH:mm:ss") : QString("暂无在线记录")));
             item->setData(0, Qt::UserRole, "device:" + id);
+            item->setData(0, Qt::UserRole + 2, id);
             if (item->data(0, Qt::UserRole).toString() == previous) selected = item;
         }
 
@@ -2172,11 +2283,14 @@ private:
     QLabel* team_state_{};
     QTreeWidget* team_roster_{};
     QLabel* team_detail_{};
+    QPushButton* revoke_device_button_{};
     QBoxLayout* team_connection_row_{};
     QUrl credential_endpoint_;
     QUrl owner_credential_endpoint_;
+    QString roster_device_id_;
     bool pairing_in_progress_{};
     bool roster_request_in_progress_{};
+    bool roster_refresh_pending_{};
     bool assignment_roster_pending_{};
     QLabel* task_state_{};
     QVBoxLayout* task_cards_layout_{};

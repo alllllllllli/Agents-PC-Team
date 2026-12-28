@@ -68,6 +68,12 @@ bool save_paired_device(const QUrl& endpoint, const PairedDeviceCredentials& cre
     credential.Persist = CRED_PERSIST_LOCAL_MACHINE;
     return CredWriteW(&credential, 0) != FALSE;
 }
+
+bool forget_paired_device(const QUrl& endpoint) {
+    if (endpoint.isEmpty()) return false;
+    const auto target = credential_target(endpoint).toStdWString();
+    return CredDeleteW(target.c_str(), CRED_TYPE_GENERIC, 0) != FALSE || GetLastError() == ERROR_NOT_FOUND;
+}
 #elif defined(Q_OS_ANDROID)
 #include <QCoreApplication>
 #include <QJniObject>
@@ -97,6 +103,14 @@ bool save_paired_device(const QUrl& endpoint, const PairedDeviceCredentials& cre
         "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;)Z",
         context.object(), key.object<jstring>(), data.object<jstring>());
 }
+
+bool forget_paired_device(const QUrl& endpoint) {
+    if (endpoint.isEmpty()) return false;
+    const QJniObject context = QNativeInterface::QAndroidApplication::context();
+    const auto key = QJniObject::fromString(endpoint_key(endpoint));
+    return QJniObject::callStaticMethod<jboolean>(storage_class, "forget",
+        "(Landroid/content/Context;Ljava/lang/String;)Z", context.object(), key.object<jstring>());
+}
 #else
 std::optional<PairedDeviceCredentials> read_paired_device(const QUrl&) {
     return std::nullopt;
@@ -104,5 +118,9 @@ std::optional<PairedDeviceCredentials> read_paired_device(const QUrl&) {
 
 bool save_paired_device(const QUrl&, const PairedDeviceCredentials&) {
     return false;
+}
+
+bool forget_paired_device(const QUrl&) {
+    return true;
 }
 #endif

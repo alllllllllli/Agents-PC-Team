@@ -82,4 +82,15 @@ public final class DeviceCredentials {
             return false;
         }
     }
+
+    public static synchronized boolean forget(Context context, String originKey) {
+        AtomicFile file = credentialFile(context, originKey);
+        file.delete();
+        try {
+            file.openRead().close();
+            return false;
+        } catch (IOException failure) {
+            return !file.getBaseFile().exists();
+        }
+    }
 }
