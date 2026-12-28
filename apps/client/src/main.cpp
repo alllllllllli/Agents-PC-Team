@@ -30,6 +30,7 @@
 #include <QNetworkRequest>
 #include <QPushButton>
 #include <QPointer>
+#include <QRegularExpression>
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
@@ -1202,6 +1203,7 @@ private:
         layout->addWidget(acceptance, 1);
         QComboBox* member = nullptr;
         QComboBox* runtime = nullptr;
+        QTextEdit* memory_documents = nullptr;
         if (is_assignment) {
             member = new QComboBox(&dialog);
             member->setAccessibleName("执行成员");
@@ -1215,21 +1217,63 @@ private:
             options->addRow("执行成员", member);
             options->addRow("执行方式", runtime);
             layout->addLayout(options);
+
+            memory_documents = new QTextEdit(&dialog);
+            memory_documents->setAccessibleName("OpenViking 文档 URI");
+            memory_documents->setAcceptRichText(false);
+            memory_documents->setPlaceholderText("可选，每行一个项目文档 URI，最多 8 个");
+            memory_documents->setFixedHeight(74);
+            layout->addWidget(new QLabel("授权 OpenViking 文档", &dialog));
+            layout->addWidget(memory_documents);
         }
+        auto* validation = new QLabel(&dialog);
+        validation->setTextFormat(Qt::PlainText);
+        validation->setWordWrap(true);
+        validation->setStyleSheet("color: #a12828;");
+        validation->hide();
+        layout->addWidget(validation);
         layout->addLayout(buttons);
+        QJsonArray memory_refs;
         connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
-        connect(submit, &QPushButton::clicked, &dialog, &QDialog::accept);
+        connect(submit, &QPushButton::clicked, &dialog, [&] {
+            const auto task_title = title->text().trimmed();
+            if (task_title.isEmpty() || task_title.size() > 200
+                || brief->toPlainText().trimmed().size() > 4000 || acceptance->toPlainText().trimmed().size() > 4000) {
+                validation->setText("标题不能为空且最多 200 字，说明和验收最多 4000 字。");
+                validation->show();
+                return;
+            }
+            QStringList documents;
+            if (memory_documents) {
+                static const QRegularExpression document_uri(
+                    R"(\Aviking://resources/projects/agents-pc-team/(?:[\p{L}\p{M}\p{N} _()-][\p{L}\p{M}\p{N} _().-]*/)*[\p{L}\p{M}\p{N} _()-][\p{L}\p{M}\p{N} _().-]*\.(?:md|txt)\z)");
+                for (const auto& line : memory_documents->toPlainText().split('\n')) {
+                    const auto uri = line.trimmed();
+                    if (uri.isEmpty()) continue;
+                    if (uri.size() > 512 || !document_uri.match(uri).hasMatch()) {
+                        validation->setText("请填写项目目录下的完整 OpenViking 文档 URI，文档需为 .md 或 .txt。");
+                        validation->show();
+                        memory_documents->setFocus();
+                        return;
+                    }
+                    if (!documents.contains(uri)) documents.append(uri);
+                }
+                if (documents.size() > 8) {
+                    validation->setText("每项任务最多授权 8 份 OpenViking 文档。");
+                    validation->show();
+                    memory_documents->setFocus();
+                    return;
+                }
+            }
+            documents.sort();
+            memory_refs = QJsonArray::fromStringList(documents);
+            dialog.accept();
+        });
         if (dialog.exec() != QDialog::Accepted) return;
 
         const auto title_text = title->text().trimmed();
         const auto brief_text = brief->toPlainText().trimmed();
         const auto acceptance_text = acceptance->toPlainText().trimmed();
-        if (title_text.isEmpty() || title_text.size() > 200
-            || brief_text.size() > 4000 || acceptance_text.size() > 4000) {
-            report("标题不能为空且最多 200 字，说明和验收最多 4000 字。", true);
-            return;
-        }
-
         QJsonObject body;
         body.insert("title", title_text);
         if (!brief_text.isEmpty()) body.insert("brief", brief_text);
@@ -1244,6 +1288,7 @@ private:
         if (is_assignment) {
             body.insert("agent_id", member->currentData().toString());
             body.insert("runtime", runtime->currentData().toString());
+            if (!memory_refs.isEmpty()) body.insert("memory_refs", memory_refs);
         } else {
             body.insert("actor", task_actor_input_->text().trimmed());
         }
@@ -1575,6 +1620,13 @@ private:
             }
             const auto review_note = assignment.value("review_note").toString();
             if (!review_note.isEmpty()) add_line("验收备注：" + review_note);
+            QStringList memory_documents;
+            for (const auto& uri : assignment.value("memory_refs").toArray()) {
+                if (uri.isString()) memory_documents.append(uri.toString());
+            }
+            if (!memory_documents.isEmpty()) {
+                add_line("已授权的 OpenViking 文档\n" + memory_documents.join('\n'));
+            }
 
             const auto lifecycle = assignment.value("task").toObject().value("lifecycle").toString();
             if ((state == "assigned" || state == "running") && lifecycle != "done" && lifecycle != "canceled"
