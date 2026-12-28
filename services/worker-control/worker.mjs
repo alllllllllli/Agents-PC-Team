@@ -11,20 +11,24 @@ const runtimeNames = new Set(['codex', 'opencode']);
 const MAX_OUTPUT_BYTES = 28_000;
 
 export function deviceApi(endpoint, token) {
+  return coordinationApi(endpoint, token, 'x-team-device-token');
+}
+
+export function coordinationApi(endpoint, token, tokenHeader) {
   const base = new URL(endpoint);
   const local = ['127.0.0.1', 'localhost', '[::1]'].includes(base.hostname);
   if (base.username || base.password || base.search || base.hash || base.pathname !== '/'
       || (base.protocol !== 'https:' && !(base.protocol === 'http:' && local))) {
     throw new Error('Use an HTTPS coordination origin, or HTTP on loopback for development.');
   }
-  if (typeof token !== 'string' || !token.trim()) throw new Error('A paired device token is required.');
+  if (typeof token !== 'string' || !token.trim()) throw new Error('A coordination token is required.');
   return async (route, body) => {
     const response = await fetch(new URL(route, base), {
       method: body === undefined ? 'GET' : 'POST',
       redirect: 'error',
       signal: AbortSignal.timeout(8000),
       headers: {
-        'x-team-device-token': token,
+      [tokenHeader]: token,
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -39,14 +43,14 @@ export function deviceApi(endpoint, token) {
   };
 }
 
-export function runLocalRuntime({ assignment, executable, workspace, signal, instructions }) {
+export function runLocalRuntime({ assignment, executable, workspace, signal, instructions, codexOptions = [] }) {
   const { task, runtime, review_note: reviewNote } = assignment;
   const prompt = [task.title, task.brief, `Acceptance criteria: ${task.acceptance}`,
     reviewNote ? `Requested changes: ${reviewNote}` : '',
     'Report what you actually did, what you verified, and any remaining failures.',
     instructions].filter(Boolean).join('\n\n');
   const args = runtime === 'codex'
-    ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '-']
+    ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', ...codexOptions, '-']
     : ['run', '--format', 'json', '--', prompt];
   return new Promise((resolve, reject) => {
     // Local runtime authentication can come from its normal environment or profile.

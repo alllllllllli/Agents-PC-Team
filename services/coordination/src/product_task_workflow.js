@@ -205,6 +205,10 @@ export function createProductTaskWorkflow({ board, directory }) {
         return { assignment: view(prior) };
       }
       if (deduped) conflict('This request ID is already used by another task');
+      if (Object.hasOwn(body, 'expected_device_id')
+          && (target.device_id !== body.expected_device_id || target.status !== 'idle')) {
+        conflict('The scheduled member is no longer available on the expected device');
+      }
       insertAssignment.run(task.task_id, target.device_id, agentId, runtime);
       board.appendEvent('product.task.assigned', task.task_id, lead.agent_id, { agent_id: agentId, device_id: target.device_id });
       return { assignment: view(readAssignment(task.task_id)) };
