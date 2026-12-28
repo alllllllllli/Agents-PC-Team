@@ -123,28 +123,29 @@ export async function advanceRequest({ request, decide, requestId, memberRuntime
   return { status: result.request.status, task_id: result.assignment.task_id };
 }
 
-export async function codexDecision({ role, context, executable, workspace }) {
+export async function runtimeDecision({ runtime, role, context, executable, workspace }) {
   const reply = await runLocalRuntime({
-    assignment: { runtime: 'codex', task: {
+    assignment: { runtime, task: {
       title: role, brief: JSON.stringify(context), acceptance: 'Produce the specified JSON object as your final message.',
     } },
-    executable, workspace, signal: AbortSignal.timeout(180_000),
-    codexOptions: ['--ignore-user-config', '--ignore-rules', '--no-read-memories', '--no-subagents',
-      '--web-search', 'disabled', '-c', 'approval_policy="never"', '--disable', 'shell_tool',
-      '--disable', 'unified_exec', '--disable', 'browser_use', '--disable', 'in_app_browser'],
+    executable, workspace, signal: AbortSignal.timeout(180_000), decisionOnly: true,
   });
-  if (reply.outcome !== 'pass') throw new Error('Codex did not return a usable decision.');
+  if (reply.outcome !== 'pass') throw new Error(`${runtime} did not return a usable decision.`);
   try {
     return JSON.parse(JSON.parse(reply.evidence).result);
   } catch {
-    throw new Error('Codex did not return a JSON decision.');
+    throw new Error(`${runtime} did not return a JSON decision.`);
   }
 }
 
 async function main(env, [requestId, ...extraArgs]) {
   if (!text(requestId, 128) || extraArgs.length > 0) throw new Error('Supply one customer request ID.');
+  const runtime = env.AGENTS_PC_TEAM_COORDINATOR_RUNTIME ?? 'codex';
+  if (!['codex', 'opencode'].includes(runtime)) {
+    throw new Error('Set AGENTS_PC_TEAM_COORDINATOR_RUNTIME to codex or opencode.');
+  }
   const executable = env.AGENTS_PC_TEAM_RUNTIME_BIN;
-  if (!executable) throw new Error('Set AGENTS_PC_TEAM_RUNTIME_BIN to an authenticated Codex executable.');
+  if (!executable) throw new Error(`Set AGENTS_PC_TEAM_RUNTIME_BIN to an authenticated ${runtime} executable.`);
   const workerConfig = JSON.parse(env.AGENTS_PC_TEAM_MEMBER_RUNTIMES ?? '{}');
   if (!workerConfig || typeof workerConfig !== 'object' || Array.isArray(workerConfig)
       || Object.entries(workerConfig).some(([id, runtime]) => !text(id, 128) || !['codex', 'opencode'].includes(runtime))) {
@@ -154,7 +155,7 @@ async function main(env, [requestId, ...extraArgs]) {
   const workspace = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-coordinate-'));
   try {
     const result = await advanceRequest({ request, requestId, memberRuntimes: new Map(Object.entries(workerConfig)),
-      decide: (role, context) => codexDecision({ role, context, executable, workspace }) });
+      decide: (role, context) => runtimeDecision({ runtime, role, context, executable, workspace }) });
     console.log(JSON.stringify(result));
   } finally {
     await rm(workspace, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

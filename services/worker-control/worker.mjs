@@ -43,22 +43,28 @@ export function coordinationApi(endpoint, token, tokenHeader) {
   };
 }
 
-export function runLocalRuntime({ assignment, executable, workspace, signal, instructions, codexOptions = [] }) {
+export function runLocalRuntime({ assignment, executable, workspace, signal, instructions, decisionOnly = false }) {
   const { task, runtime, review_note: reviewNote } = assignment;
   const prompt = [task.title, task.brief, `Acceptance criteria: ${task.acceptance}`,
     reviewNote ? `Requested changes: ${reviewNote}` : '',
     'Report what you actually did, what you verified, and any remaining failures.',
     instructions].filter(Boolean).join('\n\n');
-  const args = runtime === 'codex'
-    ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', ...codexOptions, '-']
-    : ['run', '--format', 'json', '--', prompt];
+  const codex = runtime === 'codex';
+  const useStdin = codex || decisionOnly;
+  const args = codex
+    ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check',
+      ...(decisionOnly ? ['--ignore-user-config', '--ignore-rules', '--no-read-memories', '--no-subagents',
+        '--web-search', 'disabled', '-c', 'approval_policy="never"', '--disable', 'shell_tool',
+        '--disable', 'unified_exec', '--disable', 'browser_use', '--disable', 'in_app_browser'] : []), '-']
+    : decisionOnly ? ['--standalone', 'run', '--archived', '--format', 'json'] : ['run', '--format', 'json', '--', prompt];
   return new Promise((resolve, reject) => {
     // Local runtime authentication can come from its normal environment or profile.
     const env = Object.fromEntries(Object.entries(process.env)
       .filter(([key]) => !key.toUpperCase().startsWith('AGENTS_PC_TEAM_')));
+    if (!codex && decisionOnly) env.OPENCODE_PERMISSION = '{"*":"deny"}';
     const child = spawn(executable, args, {
       cwd: workspace, env, shell: false, windowsHide: true, signal,
-      stdio: [runtime === 'codex' ? 'pipe' : 'ignore', 'pipe', 'ignore'],
+      stdio: [useStdin ? 'pipe' : 'ignore', 'pipe', 'ignore'],
     });
     const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
     let result = '';
