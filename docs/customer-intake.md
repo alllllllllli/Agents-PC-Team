@@ -52,7 +52,7 @@ $taskId = $assigned.assignment.task_id
 
 If the response is interrupted, replay the same assignment body. The service returns the same task ID. A different assignment for an already linked request returns HTTP 409. To connect an existing task from the task view, use `POST /team/requests/link` with `request_id` set to the customer request ID and `task_id` set to the assigned task ID.
 
-After the worker submits evidence, review it in the Qt task detail or through `GET /team/tasks/detail?task_id=<id>`. Accept it in the task detail or call `POST /team/tasks/review` with the task ID, the evidence ID, and `decision: "accept"`. An accepted task can carry a separate reply written for the customer.
+After the worker submits evidence, review it in the Qt task detail or through `GET /team/tasks/detail?task_id=<id>`. If the task detail is already open, select **刷新设备执行状态** to load the worker's latest submission. Accept it in the task detail or call `POST /team/tasks/review` with the task ID, the evidence ID, and `decision: "accept"`. An accepted task can carry a separate reply written for the customer.
 
 ```powershell
 $reply = @{ request_id = $requestId; message = 'The result is 42.' } | ConvertTo-Json -Compress
