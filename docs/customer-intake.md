@@ -22,15 +22,25 @@ Reuse the same request ID and message to retry a submission after an uncertain r
 
 ## Link and complete the work
 
-Use the owner token as the `x-team-token` header. `GET /team/requests` lists incoming requests and shows the state and ID of each linked task. Assign a task to a paired worker in the Qt task view or through `POST /team/tasks/assign`. Copy the assigned task ID and link it to the customer request.
+Use the owner token as the `x-team-token` header. `GET /team/requests` lists incoming requests and shows the state and ID of each linked task. The owner can assign a new task and link it to the request in one call. Use a configured member's `agent_id` and a stable `request_id` for the assignment attempt.
 
 ```powershell
 $ownerHeaders = @{ 'x-team-token' = Read-Host 'Coordination owner token' -MaskInput }
-$taskId = '<assigned task ID>'
-$link = @{ request_id = $requestId; task_id = $taskId } | ConvertTo-Json -Compress
-Invoke-RestMethod -Uri "$origin/team/requests/link" -Method Post `
-    -Headers $ownerHeaders -ContentType 'application/json' -Body $link
+$assignment = @{
+    customer_request_id = $requestId
+    request_id = [Guid]::NewGuid().ToString()
+    agent_id = '<paired member agent ID>'
+    runtime = 'codex'
+    title = 'Check the arithmetic result'
+    brief = 'Calculate 6 times 7.'
+    acceptance = 'Report the verified result.'
+} | ConvertTo-Json -Compress
+$assigned = Invoke-RestMethod -Uri "$origin/team/requests/assign" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' -Body $assignment
+$taskId = $assigned.assignment.task_id
 ```
+
+If the response is interrupted, replay the same assignment body. The service returns the same task ID. A different assignment for an already linked request returns HTTP 409. To connect an existing task from the task view, use `POST /team/requests/link` with `request_id` set to the customer request ID and `task_id` set to the assigned task ID.
 
 After the worker submits evidence, review it in the Qt task detail or through `GET /team/tasks/detail?task_id=<id>`. Accept it in the task detail or call `POST /team/tasks/review` with the task ID, the evidence ID, and `decision: "accept"`. An accepted task can carry a separate reply written for the customer.
 
