@@ -90,7 +90,7 @@ function sendErr(res, err) {
       : typeof err.code === 'string' && err.code.startsWith('ADOPT_') ? 409
       : err.code === 'RATE_LIMITED' ? 429
       : err.code === 'UNAUTHORIZED' ? 401
-      : err.code === 'SESSION_AUTH_UNAVAILABLE' ? 503
+      : ['SESSION_AUTH_UNAVAILABLE', 'MEMORY_UNAVAILABLE'].includes(err.code) ? 503
       : 400;
     const extraHeaders = {};
     if (err.code === 'RATE_LIMITED') {
@@ -866,7 +866,7 @@ export async function startBoardService(opts = {}) {
         accountId: opts.teamOwnerAccountId,
         now: opts.teamRegistryClock,
       });
-      const context = { board, directory: teamRegistry };
+      const context = { board, directory: teamRegistry, readMemory: opts.readMemory };
       taskWorkflow = createProductTaskWorkflow(context);
       productRoutes = {
         ...taskWorkflow.routes,
@@ -1088,7 +1088,7 @@ export async function startBoardService(opts = {}) {
           throw new TeamError('INVALID_INPUT', 'Request body must be an object');
         }
         if (identity !== undefined) teamRegistry.assertActive(identity);
-        const result = productRoute.handle({ identity, params, body });
+        const result = await productRoute.handle({ identity, params, body });
         status = 200;
         return sendJson(res, 200, { ok: true, ...result });
       }

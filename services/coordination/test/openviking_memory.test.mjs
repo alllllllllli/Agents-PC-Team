@@ -1,0 +1,95 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+
+import { deviceApi } from '../../worker-control/worker.mjs';
+import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
+
+test('OpenViking grants follow the executing lease and only a subset can be delegated', async (t) => {
+  const dataDir = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-memory-'));
+  const resource = 'viking://resources/projects/agents-pc-team/资料/计划.md';
+  const ungranted = 'viking://resources/projects/agents-pc-team/owner.txt';
+  const openVikingKey = 'openviking-test-key';
+  const ownerToken = 'openviking-test-owner-token-do-not-deploy';
+  const calls = [];
+  const viking = createServer((req, res) => {
+    const url = new URL(req.url, 'http://localhost');
+    calls.push({ uri: url.searchParams.get('uri'), path: url.pathname,
+      raw: url.searchParams.get('raw'), auth: req.headers['x-api-key'] });
+    res.end(JSON.stringify({ status: 'ok', result: 'Project fact: 42' }));
+  });
+  await new Promise((resolve) => viking.listen(0, '127.0.0.1', resolve));
+  let service;
+  t.after(async () => {
+    await service?.close();
+    await new Promise((resolve) => viking.close(resolve));
+    await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const env = {
+    AGENTS_PC_TEAM_DATA_DIR: dataDir,
+    AGENTS_PC_TEAM_BOARD_TOKEN: ownerToken,
+    AGENTS_PC_TEAM_OPENVIKING_ORIGIN: `http://127.0.0.1:${viking.address().port}`,
+    AGENTS_PC_TEAM_OPENVIKING_API_KEY: openVikingKey,
+  };
+  const start = () => startAgentsPcTeamService(env, { port: 0, audit: false, sweep: false });
+  service = await start();
+  const origin = () => `http://127.0.0.1:${service.port}`;
+  const owner = async (route, body, status = 200) => {
+    const response = await fetch(origin() + route, {
+      method: 'POST', headers: { 'x-team-token': ownerToken, 'content-type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const result = await response.json();
+    assert.equal(response.status, status, JSON.stringify(result));
+    return result;
+  };
+  const pair = async (name) => {
+    const { code } = await owner('/devices/pair-code', {});
+    return owner('/devices/pair', { code, name, platform: 'windows' });
+  };
+  const member = await pair('First PC');
+  const other = await pair('Second PC');
+  await owner('/team/agents/upsert', { agent_id: 'lead', name: 'Lead', role: 'lead' });
+  for (const [agentId, device] of [['member', member], ['other', other]]) {
+    await owner('/team/agents/upsert', { agent_id: agentId, name: agentId, role: 'member',
+      parent_agent_id: 'lead', device_id: device.device_id });
+  }
+  const proposal = { request_id: 'memory-task', agent_id: 'member', title: 'Read a scoped document' };
+  await owner('/team/tasks/assign', { ...proposal, memory_refs: [resource.replace('资料/', '../')] }, 400);
+  await owner('/team/tasks/assign', { ...proposal, memory_refs: [resource.replace('资料/', '%2e%2e/')] }, 400);
+  const { assignment: parent } = await owner('/team/tasks/assign', { ...proposal, memory_refs: [resource] });
+  await owner('/team/tasks/assign', { ...proposal, memory_refs: [ungranted] }, 409);
+
+  await service.close();
+  service = await start();
+  const memberApi = deviceApi(origin(), member.token);
+  const otherApi = deviceApi(origin(), other.token);
+  const { assignment, attempt } = await memberApi('/worker/tasks/claim', { task_id: parent.task_id });
+  assert.deepEqual(assignment.memory_refs, [resource]);
+  const read = { task_id: parent.task_id, attempt, uri: resource };
+  await assert.rejects(otherApi('/worker/tasks/memory', read), { status: 401 });
+  await assert.rejects(memberApi('/worker/tasks/memory', { ...read, attempt: 'stale' }), { status: 409 });
+  await assert.rejects(memberApi('/worker/tasks/memory', { ...read, uri: ungranted }), { status: 401 });
+  assert.deepEqual(calls, []);
+
+  assert.equal((await memberApi('/worker/tasks/memory', read)).content, 'Project fact: 42');
+  const spec = { parent_task_id: parent.task_id, parent_attempt: attempt,
+    request_id: 'child', name: 'Child', title: 'Check the scoped fact' };
+  await assert.rejects(memberApi('/worker/subagents/create', { ...spec, memory_refs: [ungranted] }), { status: 401 });
+  const { assignment: child } = await memberApi('/worker/subagents/create', { ...spec, memory_refs: [resource] });
+  const childClaim = await memberApi('/worker/tasks/claim', { task_id: child.task_id });
+  const childRead = { task_id: child.task_id, attempt: childClaim.attempt, uri: resource };
+  assert.equal((await memberApi('/worker/tasks/memory', childRead)).content, 'Project fact: 42');
+  assert.deepEqual(calls, Array(2).fill({ uri: resource, path: '/api/v1/content/read', raw: 'true', auth: openVikingKey }));
+
+  service.board.db.prepare('UPDATE task SET lease_until = 0 WHERE task_id = ?').run(parent.task_id);
+  await assert.rejects(memberApi('/worker/tasks/memory', childRead), { status: 409 });
+  await owner('/team/tasks/reassign', { task_id: parent.task_id, agent_id: 'other' });
+  const newClaim = await otherApi('/worker/tasks/claim', { task_id: parent.task_id });
+  assert.equal(newClaim.assignment.memory_refs, undefined);
+  await assert.rejects(otherApi('/worker/tasks/memory', { ...read, attempt: newClaim.attempt }), { status: 401 });
+  assert.equal(calls.length, 2);
+});

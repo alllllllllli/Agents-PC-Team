@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { assertNonEmptyString, taskReady, TeamError, TERMINAL } from './domain.js';
+import { normalizeMemoryRefs } from './openviking_memory.js';
 import { blobRef } from './refs.js';
 
 const leaseMs = 90_000;
@@ -19,7 +20,7 @@ function unauthorized() {
   throw new TeamError('UNAUTHORIZED', 'The authenticated device does not own this assignment');
 }
 
-export function createProductTaskWorkflow({ board, directory }) {
+export function createProductTaskWorkflow({ board, directory, readMemory }) {
   const db = board.db;
   db.exec(`
     CREATE TABLE IF NOT EXISTS product_task_assignment (
@@ -42,6 +43,11 @@ export function createProductTaskWorkflow({ board, directory }) {
       request_id TEXT NOT NULL,
       name TEXT NOT NULL,
       UNIQUE (parent_task_id, parent_attempt, request_id)
+    );
+    CREATE TABLE IF NOT EXISTS product_task_memory (
+      task_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
+      uri TEXT NOT NULL,
+      PRIMARY KEY (task_id, uri)
     );
   `);
   const assignmentById = db.prepare('SELECT * FROM product_task_assignment WHERE task_id = ?');
@@ -67,10 +73,32 @@ export function createProductTaskWorkflow({ board, directory }) {
     WHERE a.device_id = ? AND a.state IN ('assigned', 'running')
       AND t.lifecycle NOT IN ('done', 'canceled') ORDER BY t.created_at, a.task_id
   `);
+  const memoryForTask = db.prepare('SELECT uri FROM product_task_memory WHERE task_id = ?');
+  const grantMemory = db.prepare('INSERT INTO product_task_memory (task_id, uri) VALUES (?, ?)');
+  const clearMemory = db.prepare('DELETE FROM product_task_memory WHERE task_id = ?');
+
+  function memoryRefs(taskId) {
+    return memoryForTask.all(taskId).map(({ uri }) => uri).sort();
+  }
+
+  function configuredRefs(value) {
+    const refs = normalizeMemoryRefs(value);
+    if (refs.length && !readMemory) throw new TeamError('MEMORY_UNAVAILABLE', 'OpenViking is not configured');
+    return refs;
+  }
+
+  function assertMemoryScope(taskId, refs) {
+    const current = memoryRefs(taskId);
+    if (refs.some((uri) => !current.includes(uri))) {
+      throw new TeamError('UNAUTHORIZED', 'The task does not grant access to this memory reference');
+    }
+  }
 
   function view(record) {
     const { attempt, ...assignment } = record;
     const task = board.getTaskView(assignment.task_id);
+    const refs = memoryRefs(assignment.task_id);
+    if (refs.length) assignment.memory_refs = refs;
     const child = subagentByTask.get(assignment.task_id);
     if (child) {
       return { ...assignment, task, parent_task_id: child.parent_task_id, parent_agent_id: child.parent_agent_id };
@@ -139,8 +167,10 @@ export function createProductTaskWorkflow({ board, directory }) {
     const brief = body.brief == null || body.brief === '' ? '' : assertNonEmptyString(body.brief, 'brief', 4000);
     const acceptance = body.acceptance == null || body.acceptance === ''
       ? '' : assertNonEmptyString(body.acceptance, 'acceptance', 4000);
+    const refs = configuredRefs(body.memory_refs);
     return board.tx(() => {
       const parent = requireParent(identity, body.parent_task_id, body.parent_attempt);
+      assertMemoryScope(parent.task_id, refs);
       const runtime = body.runtime ?? parent.runtime;
       if (!['codex', 'opencode', 'manual'].includes(runtime)) {
         throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
@@ -150,7 +180,8 @@ export function createProductTaskWorkflow({ board, directory }) {
       if (prior) {
         const assignment = view(readAssignment(prior.task_id));
         if (prior.name !== name || assignment.runtime !== runtime || assignment.task.title !== title
-            || assignment.task.brief !== brief || assignment.task.acceptance !== acceptance) {
+            || assignment.task.brief !== brief || assignment.task.acceptance !== acceptance
+            || JSON.stringify(memoryRefs(prior.task_id)) !== JSON.stringify(refs)) {
           conflict('This request ID is already used by a different subagent');
         }
         return { assignment };
@@ -159,6 +190,7 @@ export function createProductTaskWorkflow({ board, directory }) {
       const { task } = board.createTask({ title, brief, acceptance, requestId: null }, parent.agent_id);
       const agentId = `subagent-${randomUUID()}`;
       insertAssignment.run(task.task_id, parent.device_id, agentId, runtime);
+      for (const uri of refs) grantMemory.run(task.task_id, uri);
       db.prepare(`INSERT INTO product_subagent_task
         (task_id, parent_task_id, parent_agent_id, parent_attempt, request_id, name) VALUES (?, ?, ?, ?, ?, ?)`)
         .run(task.task_id, parent.task_id, parent.agent_id, parent.attempt, requestId, name);
@@ -177,6 +209,7 @@ export function createProductTaskWorkflow({ board, directory }) {
     const acceptance = body.acceptance == null || body.acceptance === ''
       ? '' : assertNonEmptyString(body.acceptance, 'acceptance', 4000);
     const runtime = body.runtime ?? 'manual';
+    const refs = configuredRefs(body.memory_refs);
     if (!['codex', 'opencode', 'manual'].includes(runtime)) {
       throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
     }
@@ -199,7 +232,8 @@ export function createProductTaskWorkflow({ board, directory }) {
       if (prior) {
         if (prior.agent_id !== agentId || prior.runtime !== runtime || task.title !== title
             || task.brief !== brief || task.acceptance !== acceptance
-            || JSON.stringify(task.blockedBy) !== JSON.stringify(body.blocked_by ?? [])) {
+            || JSON.stringify(task.blockedBy) !== JSON.stringify(body.blocked_by ?? [])
+            || JSON.stringify(memoryRefs(task.task_id)) !== JSON.stringify(refs)) {
           conflict('This request ID is already used by a different assignment');
         }
         return { assignment: view(prior) };
@@ -210,6 +244,7 @@ export function createProductTaskWorkflow({ board, directory }) {
         conflict('The scheduled member is no longer available on the expected device');
       }
       insertAssignment.run(task.task_id, target.device_id, agentId, runtime);
+      for (const uri of refs) grantMemory.run(task.task_id, uri);
       board.appendEvent('product.task.assigned', task.task_id, lead.agent_id, { agent_id: agentId, device_id: target.device_id });
       return { assignment: view(readAssignment(task.task_id)) };
     });
@@ -242,6 +277,20 @@ export function createProductTaskWorkflow({ board, directory }) {
       board.heartbeat(row.task_id, row.agent_id, { leaseMs, identity: null });
       return { lease_ms: leaseMs };
     });
+  }
+
+  async function readTaskMemory(identity, body) {
+    const [uri] = configuredRefs([body.uri]);
+    const authorize = () => {
+      const row = activeAttempt(identity, body);
+      if (!parentLeaseIsCurrent(row, Date.now())) conflict('The execution lease has expired');
+      assertMemoryScope(row.task_id, [uri]);
+    };
+    authorize();
+    const content = await readMemory(uri);
+    directory.assertActive(identity);
+    authorize();
+    return { uri, content };
   }
 
   function submit(identity, body) {
@@ -366,6 +415,7 @@ export function createProductTaskWorkflow({ board, directory }) {
       }
       if (task.lease_until > Date.now()) conflict('The previous execution lease is still active');
       closeChildren(row, 'Parent task was reassigned');
+      clearMemory.run(row.task_id);
       db.prepare(`UPDATE product_task_assignment SET agent_id = ?, device_id = ?, state = 'assigned',
         attempt = NULL, evidence_id = NULL WHERE task_id = ?`).run(agentId, target.device_id, row.task_id);
       board.appendEvent('product.task.reassigned', row.task_id, lead.agent_id, {
@@ -428,6 +478,7 @@ export function createProductTaskWorkflow({ board, directory }) {
     'GET /worker/tasks': { auth: 'device', handle: ({ identity }) => ({ assignments: availableAssignments(identity) }) },
     'POST /worker/tasks/claim': { auth: 'device', handle: ({ identity, body }) => claim(identity, body) },
     'POST /worker/tasks/heartbeat': { auth: 'device', handle: ({ identity, body }) => renew(identity, body) },
+    'POST /worker/tasks/memory': { auth: 'device', handle: ({ identity, body }) => readTaskMemory(identity, body) },
     'POST /worker/tasks/submit': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
     'POST /worker/subagents/list': { auth: 'device', handle: ({ identity, body }) => listSubagents(identity, body) },
     'POST /worker/subagents/create': { auth: 'device', handle: ({ identity, body }) => createSubagent(identity, body) },

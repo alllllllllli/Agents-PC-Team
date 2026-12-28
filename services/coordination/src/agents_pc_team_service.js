@@ -3,6 +3,7 @@ import { createSecureContext } from 'node:tls';
 import { pathToFileURL } from 'node:url';
 
 import { serviceOptionsFromEnvironment } from './config.js';
+import { createOpenVikingReader } from './openviking_memory.js';
 import { startBoardService } from './server.js';
 
 function productLogger() {
@@ -29,7 +30,8 @@ export async function startAgentsPcTeamService(env = process.env, serviceOverrid
       throw new Error(`Cannot load coordination TLS certificate and key (${error.code ?? 'invalid PEM'})`);
     }
   }
-  return startBoardService({ ...options, ...serviceOverrides, tls, logger: productLogger() });
+  const readMemory = createOpenVikingReader(env);
+  return startBoardService({ ...options, readMemory, ...serviceOverrides, tls, logger: productLogger() });
 }
 
 async function run() {
