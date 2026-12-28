@@ -83,10 +83,18 @@ The coordinator gives the customer request and its clarification history to the 
 
 Run the command after a worker has submitted evidence to have the lead review it. The coordinator can return it once with a reason. Later returns or review of large evidence remain available in Qt. Acceptance enables customer service to draft and publish the reply from the accepted evidence. A rerun after an interrupted reply resumes from the accepted result. A completed request is skipped. The manual operations above can be used at any point.
 
+For continuous coordination, start the same command with `--watch` on the team host. It processes new requests, answered clarifications, and submitted or accepted evidence while the process is running. The service persists these stages, so a restarted coordinator can pick them up again. A request waiting for an answer stays out of the queue. When a decision requires owner attention, the running process leaves that request on its current state until the state changes. Use Ctrl+C to stop the coordinator.
+
+```powershell
+node services/worker-control/coordinate.mjs --watch
+```
+
 ## Verify locally
 
 From `services/coordination`, run `node --test test/customer_intake.test.mjs test/product_task_workflow.test.mjs test/automated_coordination.test.mjs`. The tests use temporary SQLite storage and paired device identities. A test decision runtime exercises the live coordination routes, stale-state checks, evidence review, and recovery before reply publication.
 
 A Windows integration run with OpenCode 2.6.7 and the local service verified the CLI flow with separate paired customer and worker identities. The coordinator asked for the missing second factor, assigned a task after the customer answered, reviewed the worker's evidence, and sent the customer the result `42`. Rerunning the command kept the completed request and reply. The Codex decision runtime awaits a run with an authenticated CLI.
+
+The continuous coordinator also completed this workflow using one running `--watch` process. It waited for the customer to supply the second factor and for the worker to submit real OpenCode evidence before publishing `42`. The next queue pass preserved the reply and the single assignment.
 
 On revision `72329dd`, the native ARM64 Debug client on an Android 14 emulator paired with a local coordination service and submitted `Calculate 6 times 7.`. An authenticated Windows test fixture used the service APIs to claim the linked task and submit synthetic evidence. The owner API accepted the evidence and published `The result is 42.`. After a refresh, the Android customer view displayed **已收到结果** and the published reply. This run used API fixtures for Windows execution and owner review. Acceptance with the Windows GUI and a real CLI worker remains pending.
