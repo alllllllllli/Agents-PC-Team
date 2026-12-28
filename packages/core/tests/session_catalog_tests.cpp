@@ -70,6 +70,26 @@ void test_non_directory_root_returns_warning_and_no_entries() {
     std::filesystem::remove(root);
 }
 
+void test_failed_root_only_invalidates_completion_for_its_source() {
+    using agents_pc_team::core::SessionSourceKind;
+    const auto unique_part = std::to_string(
+        std::chrono::steady_clock::now().time_since_epoch().count());
+    const auto root = std::filesystem::temp_directory_path() / ("agents-pc-team-sources-" + unique_part);
+    std::filesystem::create_directory(root);
+    const auto result = agents_pc_team::core::scan_session_metadata({
+        {SessionSourceKind::codex, root / "missing"},
+        {SessionSourceKind::codex, root},
+        {SessionSourceKind::deepseek_harness, root},
+    });
+    std::filesystem::remove(root);
+
+    require(result.entries.empty(), "Empty readable roots should produce no entries");
+    require(result.warnings.size() == 1, "Expected a warning for the missing root");
+    require(result.complete_sources.size() == 1 &&
+            result.complete_sources.contains(SessionSourceKind::deepseek_harness),
+            "Only sources with all roots scanned can be used to detect deletions");
+}
+
 void test_account_index_snapshot_omits_local_paths_and_keeps_device_ownership() {
     const auto unique_part = std::to_string(
         std::chrono::steady_clock::now().time_since_epoch().count());
@@ -135,6 +155,7 @@ int main() {
         test_metadata_scan_does_not_require_transcript_reads();
         test_missing_root_returns_warning();
         test_non_directory_root_returns_warning_and_no_entries();
+        test_failed_root_only_invalidates_completion_for_its_source();
         test_codex_rollout_files_are_discovered_without_reading_content();
         test_account_index_snapshot_omits_local_paths_and_keeps_device_ownership();
     } catch (const std::exception& error) {

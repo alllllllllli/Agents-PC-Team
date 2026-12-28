@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -35,6 +36,7 @@ struct SessionIndexEntry {
 struct SessionScanResult {
     std::vector<SessionIndexEntry> entries;
     std::vector<std::string> warnings;
+    std::set<SessionSourceKind> complete_sources;
 };
 
 std::string_view to_string(SessionSourceKind kind) noexcept;

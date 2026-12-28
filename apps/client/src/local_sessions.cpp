@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QVariant>
 
@@ -32,7 +33,6 @@ void read_opencode_database(const QString& path, LocalSessionReadResult& result)
                         "FROM search_meta GROUP BY session_id ORDER BY MAX(updated_ms) DESC")) {
                     result.warnings.push_back("OpenCode 会话索引结构暂不受支持。");
                 } else {
-                    result.available_sources.push_back("opencode");
                     while (query.next()) {
                         result.sessions.push_back({
                             .source = "OpenCode",
@@ -44,6 +44,11 @@ void read_opencode_database(const QString& path, LocalSessionReadResult& result)
                                 .arg(query.value(1).toLongLong())
                                 .arg(query.value(2).toInt()),
                         });
+                    }
+                    if (query.lastError().isValid()) {
+                        result.warnings.push_back("OpenCode 会话索引未能完整读取。");
+                    } else {
+                        result.available_sources.push_back("opencode");
                     }
                 }
             }
@@ -74,7 +79,6 @@ void read_workbuddy_database(const QString& path, LocalSessionReadResult& result
                         "ORDER BY COALESCE(last_activity_at, updated_at, created_at) DESC")) {
                     result.warnings.push_back("WorkBuddy 会话索引结构暂不受支持。");
                 } else {
-                    result.available_sources.push_back("workbuddy");
                     while (query.next()) {
                         result.sessions.push_back({
                             .source = "WorkBuddy",
@@ -86,6 +90,11 @@ void read_workbuddy_database(const QString& path, LocalSessionReadResult& result
                                 .arg(query.value(2).toLongLong())
                                 .arg(query.value(1).toString().toUtf8().toHex()),
                         });
+                    }
+                    if (query.lastError().isValid()) {
+                        result.warnings.push_back("WorkBuddy 会话索引未能完整读取。");
+                    } else {
+                        result.available_sources.push_back("workbuddy");
                     }
                 }
             }
@@ -117,11 +126,8 @@ LocalSessionReadResult read_local_sessions() {
     for (const auto& warning : scan.warnings) {
         result.warnings.append(QString::fromStdString(warning));
     }
-    if (scan.warnings.empty()) {
-        for (const auto& root : roots) {
-            const auto source = QString::fromUtf8(agents_pc_team::core::to_string(root.kind).data());
-            if (!result.available_sources.contains(source)) result.available_sources.push_back(source);
-        }
+    for (const auto kind : scan.complete_sources) {
+        result.available_sources.push_back(QString::fromUtf8(agents_pc_team::core::to_string(kind).data()));
     }
     for (const auto& entry : scan.entries) {
         result.sessions.push_back({

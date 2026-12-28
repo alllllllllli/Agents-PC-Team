@@ -89,21 +89,27 @@ contracts::SessionIndexSnapshot make_session_index_snapshot(
 
 SessionScanResult scan_session_metadata(const std::vector<SessionSourceRoot>& roots) {
     SessionScanResult result;
+    std::set<SessionSourceKind> incomplete_sources;
     std::error_code error;
 
     for (const auto& source : roots) {
+        result.complete_sources.insert(source.kind);
+        const auto warn = [&](std::string message) {
+            incomplete_sources.insert(source.kind);
+            result.warnings.push_back(std::move(message));
+        };
         error.clear();
         if (!std::filesystem::exists(source.root, error)) {
             if (error) {
-                result.warnings.push_back(path_error("Unable to inspect a session source", error));
+                warn(path_error("Unable to inspect a session source", error));
             } else {
-                result.warnings.push_back("A configured session source was not found");
+                warn("A configured session source was not found");
             }
             continue;
         }
 
         if (!std::filesystem::is_directory(source.root, error)) {
-            result.warnings.push_back("A configured session source is not a directory");
+            warn("A configured session source is not a directory");
             continue;
         }
 
@@ -111,15 +117,14 @@ SessionScanResult scan_session_metadata(const std::vector<SessionSourceRoot>& ro
             source.root, std::filesystem::directory_options::none, error);
         const std::filesystem::recursive_directory_iterator end;
         if (error) {
-            result.warnings.push_back(path_error("Unable to scan a session source", error));
+            warn(path_error("Unable to scan a session source", error));
             continue;
         }
 
         while (iterator != end) {
             const bool is_regular_file = iterator->is_regular_file(error);
             if (error) {
-                result.warnings.push_back(path_error(
-                    "Unable to inspect a session source entry", error));
+                warn(path_error("Unable to inspect a session source entry", error));
                 error.clear();
             } else if (is_regular_file) {
                 const auto index_path = iterator->path();
@@ -134,14 +139,12 @@ SessionScanResult scan_session_metadata(const std::vector<SessionSourceRoot>& ro
                 if (is_supported_index) {
                     const auto modified_at = std::filesystem::last_write_time(index_path, error);
                     if (error) {
-                        result.warnings.push_back(
-                            path_error("Unable to read session index metadata", error));
+                        warn(path_error("Unable to read session index metadata", error));
                         error.clear();
                     } else {
                         const auto index_size_bytes = std::filesystem::file_size(index_path, error);
                         if (error) {
-                            result.warnings.push_back(
-                                path_error("Unable to read session index size", error));
+                            warn(path_error("Unable to read session index size", error));
                             error.clear();
                         } else {
                             result.entries.push_back(SessionIndexEntry{
@@ -159,12 +162,15 @@ SessionScanResult scan_session_metadata(const std::vector<SessionSourceRoot>& ro
 
             iterator.increment(error);
             if (error) {
-                result.warnings.push_back(path_error("Unable to scan a session source", error));
+                warn(path_error("Unable to scan a session source", error));
                 error.clear();
             }
         }
     }
 
+    for (const auto source : incomplete_sources) {
+        result.complete_sources.erase(source);
+    }
     std::sort(result.entries.begin(), result.entries.end(), [](const auto& left, const auto& right) {
         if (left.index_modified_at != right.index_modified_at) {
             return left.index_modified_at > right.index_modified_at;
