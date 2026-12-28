@@ -1,4 +1,5 @@
 #include "customer_page.hpp"
+#include "device_credentials.hpp"
 #include "local_sessions.hpp"
 #include "session_index_sync.hpp"
 
@@ -23,6 +24,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -261,6 +263,12 @@ public:
             team_state_->setText("更新服务地址后请刷新名册，或为新服务配对设备。");
             update_customer_connection();
         });
+        if (const auto restored = read_paired_device(device_service_url(endpoint_input_->text()))) {
+            session_account_input_->setText(restored->account_id);
+            session_device_input_->setText(restored->device_id);
+            session_token_input_->setText(restored->token);
+            QTimer::singleShot(0, this, [this] { refresh_team_roster(false); });
+        }
         auto* team_timer = new QTimer(this);
         team_timer->setInterval(20000);
         connect(team_timer, &QTimer::timeout, this, [this] { refresh_team_roster(false); });
@@ -469,7 +477,11 @@ private:
             settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
             settings.setValue("sessionIndex/accountId", account_id);
             settings.setValue("sessionIndex/deviceId", device_id);
-            team_state_->setText("设备已配对。设备凭证保留在当前进程内。");
+#ifdef Q_OS_WIN
+            if (!save_paired_device(endpoint, {account_id, device_id, token})) {
+                QMessageBox::information(this, "设备已配对", "系统未能保存设备凭证。关闭应用后需要重新连接。");
+            }
+#endif
             refresh_team_roster(true);
         });
     }

@@ -4,6 +4,8 @@ qt_add_executable(agents_pc_team_client
     src/main.cpp
     src/customer_page.cpp
     src/customer_page.hpp
+    src/device_credentials.cpp
+    src/device_credentials.hpp
     src/local_sessions.cpp
     src/local_sessions.hpp
     src/session_index_sync.cpp
@@ -21,6 +23,7 @@ target_link_libraries(agents_pc_team_client PRIVATE
 )
 
 if(WIN32)
+    target_link_libraries(agents_pc_team_client PRIVATE advapi32)
     find_program(AGENTS_PC_TEAM_WINDEPLOYQT_EXECUTABLE
         NAMES windeployqt
         HINTS "${Qt6_DIR}/../../../bin"
