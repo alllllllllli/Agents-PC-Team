@@ -102,6 +102,31 @@ npm --prefix services/coordination start
 
 The default endpoint is `http://127.0.0.1:13090`. Use the [connectivity guide](docs/connectivity.md) when the client and service run on different devices.
 
+In a separate PowerShell terminal, enter the same owner token and create a one-time pairing code. Enter it in **团队 → 配对此设备** on each client, using a new code for each device.
+
+```powershell
+$origin = 'http://127.0.0.1:13090'
+$ownerHeaders = @{ 'x-team-token' = Read-Host 'Coordination owner token' -MaskInput }
+$pairing = Invoke-RestMethod -Uri "$origin/devices/pair-code" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' -Body '{}'
+$pairing.code
+```
+
+Create one lead agent and bind a fixed member to the device running the worker. The roster response lists each paired device's ID and display name.
+
+```powershell
+(Invoke-RestMethod -Uri "$origin/team/roster" -Headers $ownerHeaders).devices
+$lead = @{ agent_id = 'lead'; name = 'Lead'; role = 'lead' }
+$member = @{ agent_id = 'desktop-member'; name = 'Desktop member'; role = 'member'
+    parent_agent_id = 'lead'; device_id = '<paired device ID>' }
+foreach ($agent in @($lead, $member)) {
+    Invoke-RestMethod -Uri "$origin/team/agents/upsert" -Method Post `
+        -Headers $ownerHeaders -ContentType 'application/json' -Body ($agent | ConvertTo-Json -Compress)
+}
+```
+
+For a dedicated worker, exchange a fresh pairing code using `POST /devices/pair` with a JSON body containing `code`, `name`, and `platform` (for example `windows`). Set the returned `token` in the worker's process environment and use its `device_id` for the member binding.
+
 To run a worker on a paired computer, provide these settings in its process environment and run `node services/worker-control/worker.mjs`. Add `--once` for a single poll.
 
 | Setting | Value |
