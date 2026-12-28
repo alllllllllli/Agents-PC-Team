@@ -31,6 +31,7 @@ flowchart LR
 - [Identity and task contract](docs/identity-and-task-contract.md) defines the shared team identity and task lifecycle.
 - [Source inventory](docs/source-inventory.md) maps the current upstream projects to candidate modules.
 - [OpenViking task references](docs/shared-memory.md) describes task-level grants and delegation.
+- [Windows and Android acceptance](docs/acceptance.md) walks through pairing, bidirectional session sync, and customer result delivery.
 - [Roadmap](docs/roadmap.md) records the staged path from design to an integrated product.
 
 ## Repository shape
