@@ -22,6 +22,8 @@ Reuse the same request ID and message to retry a submission after an uncertain r
 
 ## Clarify a request before dispatch
 
+In the Qt client, open **客服**. In **处理需求**, choose **请需求方补充…** on an unassigned request. The person who submitted the request opens their customer view from a paired device, refreshes the list, and selects **回复补充问题…**. After the reply, the owner refreshes the request list to see the full exchange and can continue with **派发此需求…**. The draft task description includes the questions and replies when they fit within its 4,000-character limit.
+
 POST `{ "request_id": "…", "clarification_id": "…", "question": "…" }` to `/team/requests/clarify` with the owner token. A pending question sets the request status to `needs_clarification`. The request list and detail include its ordered `clarifications` when present. Assigning or linking a task while a question is pending returns HTTP 409.
 
 Reply from a paired device on the same account. POST `{ "request_id": "…", "clarification_id": "…", "answer": "…" }` to `/customer/requests/answer` using the ID from the question. The request returns to `received` and the owner can dispatch it or ask a further question. Retry with the original IDs and text. One question can be pending at a time, with up to eight rounds per request and 2,000 characters per question or answer.
