@@ -1,0 +1,8 @@
+/build/
+/.vs/
+/.idea/
+*.user
+*.suo
+*.vcxproj.user
+*.userprefs
+/aqtinstall.log

@@ -1,0 +1,58 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 24,
+    "patch": 0
+  },
+  "configurePresets": [
+    {
+      "name": "windows-debug",
+      "displayName": "Windows x64 Debug",
+      "generator": "Visual Studio 17 2022",
+      "architecture": "x64",
+      "binaryDir": "${sourceDir}/build/client",
+      "cacheVariables": {
+        "AGENTS_PC_TEAM_BUILD_CLIENT": "ON",
+        "CMAKE_PREFIX_PATH": "$env{AGENTS_PC_TEAM_QT_ROOT}/msvc2022_64"
+      }
+    },
+    {
+      "name": "android-arm64-debug",
+      "displayName": "Android arm64-v8a Debug",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/android-arm64-debug",
+      "toolchainFile": "$env{AGENTS_PC_TEAM_QT_ROOT}/android_arm64_v8a/lib/cmake/Qt6/qt.toolchain.cmake",
+      "cacheVariables": {
+        "AGENTS_PC_TEAM_BUILD_CLIENT": "ON",
+        "ANDROID_NDK_ROOT": "$env{ANDROID_NDK_ROOT}",
+        "ANDROID_PLATFORM": "android-34",
+        "ANDROID_SDK_ROOT": "$env{ANDROID_SDK_ROOT}",
+        "CMAKE_BUILD_TYPE": "Debug",
+        "CMAKE_MAKE_PROGRAM": "$env{AGENTS_PC_TEAM_NINJA}",
+        "QT_HOST_PATH": "$env{AGENTS_PC_TEAM_QT_ROOT}/msvc2022_64"
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "configuration": "Debug"
+    },
+    {
+      "name": "android-arm64-debug",
+      "configurePreset": "android-arm64-debug"
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "windows-debug",
+      "configurePreset": "windows-debug",
+      "configuration": "Debug",
+      "output": {
+        "outputOnFailure": true
+      }
+    }
+  ]
+}

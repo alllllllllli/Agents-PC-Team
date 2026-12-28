@@ -1,0 +1,57 @@
+find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Network Sql Concurrent)
+
+qt_add_executable(agents_pc_team_client
+    src/main.cpp
+    src/local_sessions.cpp
+    src/local_sessions.hpp
+    src/session_index_sync.cpp
+    src/session_index_sync.hpp
+)
+
+target_compile_features(agents_pc_team_client PRIVATE cxx_std_20)
+target_link_libraries(agents_pc_team_client PRIVATE
+    Qt6::Widgets
+    Qt6::Network
+    Qt6::Sql
+    Qt6::Concurrent
+    agents_pc_team_contracts
+    agents_pc_team_core
+)
+
+if(WIN32)
+    find_program(AGENTS_PC_TEAM_WINDEPLOYQT_EXECUTABLE
+        NAMES windeployqt
+        HINTS "${Qt6_DIR}/../../../bin"
+        REQUIRED
+    )
+    add_custom_command(TARGET agents_pc_team_client POST_BUILD
+        COMMAND "${AGENTS_PC_TEAM_WINDEPLOYQT_EXECUTABLE}"
+            "$<TARGET_FILE:agents_pc_team_client>"
+            --dir "$<TARGET_FILE_DIR:agents_pc_team_client>"
+            --no-translations
+        COMMENT "Deploying Qt runtime dependencies for agents_pc_team_client"
+        VERBATIM
+    )
+endif()
+
+if(MSVC)
+    target_compile_options(agents_pc_team_client PRIVATE /W4 /permissive-)
+else()
+    target_compile_options(agents_pc_team_client PRIVATE -Wall -Wextra -Wpedantic)
+endif()
+
+if(BUILD_TESTING)
+    add_executable(agents_pc_team_local_session_tests
+        tests/local_sessions_tests.cpp
+        src/local_sessions.cpp
+        src/session_index_sync.cpp
+    )
+    target_compile_features(agents_pc_team_local_session_tests PRIVATE cxx_std_20)
+    target_include_directories(agents_pc_team_local_session_tests PRIVATE src)
+    target_link_libraries(agents_pc_team_local_session_tests PRIVATE Qt6::Core Qt6::Sql Qt6::Network agents_pc_team_core)
+    add_test(NAME agents_pc_team_client_tests COMMAND agents_pc_team_local_session_tests)
+    set_tests_properties(agents_pc_team_client_tests PROPERTIES
+        ENVIRONMENT_MODIFICATION
+            "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>;QT_PLUGIN_PATH=set:$<TARGET_FILE_DIR:Qt6::Core>/../plugins"
+    )
+endif()

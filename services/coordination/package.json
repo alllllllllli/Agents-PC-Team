@@ -1,0 +1,14 @@
+{
+  "name": "@agents-pc-team/coordination",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "start": "node src/agents_pc_team_service.js",
+    "smoke": "node tools/smoke-product-service.mjs",
+    "test": "node tools/test-service.mjs"
+  },
+  "engines": {
+    "node": ">=22.5"
+  }
+}
