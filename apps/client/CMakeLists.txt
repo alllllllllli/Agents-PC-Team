@@ -22,6 +22,11 @@ target_link_libraries(agents_pc_team_client PRIVATE
     agents_pc_team_core
 )
 
+if(ANDROID)
+    set_target_properties(agents_pc_team_client PROPERTIES
+        QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android")
+endif()
+
 if(WIN32)
     target_link_libraries(agents_pc_team_client PRIVATE advapi32)
     find_program(AGENTS_PC_TEAM_WINDEPLOYQT_EXECUTABLE
