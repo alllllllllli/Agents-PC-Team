@@ -622,11 +622,13 @@ test('R5 GET /health 豁免限流：看门狗不能被自己的探活打死', as
   assert.equal((await request(endpoint, '/task/create', { method: 'POST', body: { title: 'R5-c', actor: 'x' } })).status, 429);
 });
 
-test('R6 固定窗口：窗口过去后自动恢复', async () => {
+test('R6 固定窗口：窗口过去后自动恢复', async (t) => {
   const { endpoint } = await startService({ rateLimit: 1, rateLimitWindowMs: 250 });
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
   assert.equal((await request(endpoint, '/task/create', { method: 'POST', body: { title: 'R6-a', actor: 'x' } })).status, 200);
+  t.mock.timers.tick(249);
   assert.equal((await request(endpoint, '/task/create', { method: 'POST', body: { title: 'R6-b', actor: 'x' } })).status, 429);
-  await new Promise((resolve) => setTimeout(resolve, 350));
+  t.mock.timers.tick(1);
   assert.equal((await request(endpoint, '/task/create', { method: 'POST', body: { title: 'R6-c', actor: 'x' } })).status, 200);
 });
 
