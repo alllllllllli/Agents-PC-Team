@@ -36,8 +36,11 @@ export function createSakuraClient(apiToken, send = requestJson) {
 
   async function call(path, body) {
     const method = body === undefined ? 'GET' : 'POST';
-    const result = await send(new URL(path, apiBase), { method, token, body });
-    if (result !== null && JSON.stringify(result).includes(token)) {
+    return send(new URL(path, apiBase), { method, token, body });
+  }
+
+  function safeOutput(result) {
+    if (JSON.stringify(result).includes(token)) {
       throw new Error('Sakura FRP response contains authentication material');
     }
     return result;
@@ -50,14 +53,14 @@ export function createSakuraClient(apiToken, send = requestJson) {
       const details = publicFields(account, ['id', 'name', 'avatar', 'speed', 'tunnels', 'traffic']);
       if (isObject(account.group)) details.group = publicFields(account.group, ['name', 'level', 'expires']);
       if (isObject(account.ban)) details.ban = publicFields(account.ban, ['title', 'reason']);
-      return details;
+      return safeOutput(details);
     },
     async nodes() {
       const nodes = await call('nodes');
       if (!isObject(nodes)) throw new Error('Invalid Sakura FRP node response');
       const fields = ['id', 'name', 'host', 'description', 'flag', 'vip'];
-      return Object.fromEntries(Object.entries(nodes).filter(([, node]) => isObject(node))
-        .map(([key, node]) => [key, publicFields(node, fields)]));
+      return safeOutput(Object.fromEntries(Object.entries(nodes).filter(([, node]) => isObject(node))
+        .map(([key, node]) => [key, publicFields(node, fields)])));
     },
     async tunnels() {
       const tunnels = await call('tunnels');
@@ -66,11 +69,12 @@ export function createSakuraClient(apiToken, send = requestJson) {
       }
       const fields = ['id', 'name', 'node', 'type', 'online', 'status', 'status_reason',
         'note', 'extra', 'remote', 'local_ip', 'local_port'];
-      return tunnels.map((tunnel) => {
+      const details = tunnels.map((tunnel) => {
         const details = publicFields(tunnel, fields);
         if (isObject(tunnel.locks)) details.locks = publicFields(tunnel.locks, ['edit', 'delete', 'migrate']);
         return details;
       });
+      return safeOutput(details);
     },
     createTunnel({ name, type, node, localIp = '127.0.0.1', localPort, note, extra, remote }) {
       if (!name?.trim()) throw new Error('Tunnel name is required');

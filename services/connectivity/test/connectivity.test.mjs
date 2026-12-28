@@ -17,7 +17,7 @@ test('Sakura API v4 request shapes and displayed fields match the client contrac
       if (method !== 'GET') return null;
       switch (url.pathname) {
         case '/v4/user/info':
-          return { id: 7, name: 'test', token: 'unrelated-credential', group: { name: 'Basic' } };
+          return { id: 7, name: 'test', token: apiToken, group: { name: 'Basic' } };
         case '/v4/nodes':
           return { 1: { name: 'Node', flag: 7, token: 'node-credential' } };
         case '/v4/tunnels':
