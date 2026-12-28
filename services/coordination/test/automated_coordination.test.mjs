@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 
-import { advanceRequest } from '../../worker-control/coordinate.mjs';
+import { advanceRequest, createCoordinationCycle } from '../../worker-control/coordinate.mjs';
 import { coordinationApi, deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
 
@@ -47,10 +47,18 @@ test('coordinator clarifies, dispatches, reviews, and replies against current se
   const run = (decide) => advanceRequest({ ...settings, decide });
   const ready = { decision: 'ready' };
   const question = 'What is the second number?';
-  assert.deepEqual(await run(async (_, context) => {
+  const queue = '/team/requests/queue';
+  await assert.rejects(customerApi(queue), { status: 401 });
+  await assert.rejects(owner(`${queue}?cursor=-1`), { status: 400 });
+  assert.deepEqual((await owner(queue)).requests.map((entry) => entry.request_id), [requestId]);
+  const outcomes = [];
+  const cycle = createCoordinationCycle({ ...settings, decide: async (_, context) => {
     assert.deepEqual(context, { message, clarifications: [] });
     return { decision: 'clarify', question };
-  }), { status: 'needs_clarification' });
+  }, report: (result) => outcomes.push(result) });
+  await cycle();
+  await cycle();
+  assert.deepEqual(outcomes, [{ request_id: requestId, status: 'needs_clarification' }]);
   assert.deepEqual(await run(() => assert.fail('Pending questions must not call the model')),
     { status: 'needs_clarification', task_id: null });
   const { request: pending } = await customerApi(customerDetail);
@@ -81,6 +89,7 @@ test('coordinator clarifies, dispatches, reviews, and replies against current se
     return plan;
   });
   assert.equal(assigned.status, 'in_progress');
+  assert.deepEqual((await owner(queue)).requests, []);
   assert.deepEqual(await run(() => assert.fail('Assigned requests must not run dispatch twice')), assigned);
   assert.deepEqual(service.board.readAllTasks().map((task) => task.task_id), [assigned.task_id]);
   const runWorker = (outcome, evidence) => runAssignedTask({ request: workerApi, runtime: 'codex', execute: async ({ assignment }) => {
@@ -88,12 +97,22 @@ test('coordinator clarifies, dispatches, reviews, and replies against current se
     return { outcome, evidence };
   } });
   assert.equal((await runWorker('fail', '6 × 7 = 41')).state, 'review');
+  const retryQueue = await owner(queue);
+  assert.equal(retryQueue.requests[0].task_state, 'review');
   const accept = { decision: 'accept', note: 'The arithmetic and requested format are correct.' };
   const correction = { decision: 'return', note: 'Recalculate the result.' };
   assert.deepEqual(await run(async () => accept), { ...assigned, status: 'awaiting_owner_review' });
   assert.deepEqual(await run(async () => correction), { ...assigned, status: 'returned' });
   assert.equal((await runWorker('fail', '6 × 7 = 47')).state, 'review');
-  assert.deepEqual(await run(async () => correction), { ...assigned, status: 'awaiting_owner_review' });
+  let reviewCalls = 0;
+  const reviewCycle = createCoordinationCycle({ ...settings, decide: async () => {
+    reviewCalls++;
+    return correction;
+  }, report: (result) => outcomes.push(result) });
+  await reviewCycle();
+  await reviewCycle();
+  assert.equal(reviewCalls, 1);
+  assert.deepEqual(outcomes.at(-1), { ...assigned, request_id: requestId, status: 'awaiting_owner_review' });
   assert.equal((await customerApi(customerDetail)).request.result, null);
 
   const taskDetail = `/team/tasks/detail?task_id=${assigned.task_id}`;
@@ -111,11 +130,48 @@ test('coordinator clarifies, dispatches, reviews, and replies against current se
   assert.equal((await owner(taskDetail)).assignment.state, 'accepted');
   assert.equal((await customerApi(customerDetail)).request.result, null);
   const reply = 'The product is 42.';
-  assert.deepEqual(await run(async (_, context) => {
+  const replyCycle = createCoordinationCycle({ ...settings, decide: async (_, context) => {
     assert.equal(Object.hasOwn(context, 'previous_review'), false);
     return { reply };
-  }), { ...assigned, status: 'completed' });
+  }, report: (result) => outcomes.push(result) });
+  await replyCycle();
+  assert.deepEqual(outcomes.at(-1), { ...assigned, request_id: requestId, status: 'completed' });
   assert.equal((await customerApi(customerDetail)).request.result, reply);
+  assert.deepEqual((await owner(queue)).requests, []);
   assert.deepEqual(await run(() => assert.fail('Completed requests must not generate another reply')),
     { ...assigned, status: 'completed' });
+});
+
+test('coordination cycle paginates, backs off transient failures, and resumes changed requests', async () => {
+  const first = { request_id: 'first', clarification_id: null };
+  const second = { request_id: 'second', clarification_id: null };
+  let now = 100;
+  const read = [];
+  const reports = [];
+  const request = async (route) => {
+    if (route.endsWith('queue?cursor=0')) return { requests: [first], next_cursor: 1 };
+    if (route.endsWith('queue?cursor=1')) return { requests: [second], next_cursor: null };
+    if (route.endsWith('request_id=first')) {
+      read.push(first.request_id);
+      throw new Error('service unavailable');
+    }
+    assert.ok(route.endsWith('request_id=second'));
+    read.push(second.request_id);
+    return { request: { status: 'received', message: 'Calculate 6 × 7.' } };
+  };
+  const withRoster = (route) => route === '/team/agents'
+    ? { agents: [{ role: 'lead' }, { role: 'member', status: 'idle', device_id: 'device', agent_id: 'member' }],
+      devices: [{ device_id: 'device', presence: 'online' }] }
+    : request(route);
+  const cycle = createCoordinationCycle({ request: withRoster, now: () => now, report: (result) => reports.push(result),
+    memberRuntimes: new Map([['member', 'codex']]),
+    decide: async (_, { members }) => ({ decision: members ? 'defer' : 'ready' }) });
+  await cycle();
+  await cycle();
+  assert.deepEqual(read, ['first', 'second']);
+  assert.deepEqual(reports.map(({ status }) => status), ['retry_scheduled', 'deferred']);
+  second.clarification_id = 'another-answer';
+  now += 60_001;
+  await cycle();
+  assert.deepEqual(read, ['first', 'second', 'first', 'second']);
 });
