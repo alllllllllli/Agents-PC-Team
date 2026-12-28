@@ -16,6 +16,8 @@ Use HTTPS for a remote OpenViking server. The service accepts up to eight exact 
 
 ## Assign and delegate a document
 
+In the Qt client, open **派发给设备…** on the tasks page or **派发此需求…** on a customer request. Under **授权 OpenViking 文档**, enter the approved document URIs, one per line. Leave the field empty when the task needs no OpenViking context. The task detail shows the saved grants under **设备派发与验收**. Transferring a task in Qt removes its existing grants.
+
 Include `memory_refs` alongside `request_id`, `agent_id`, and `title` in the owner-authenticated `POST /team/tasks/assign` request. The customer-assignment endpoint, `POST /team/requests/assign`, accepts the same field. For example:
 
 ```json
