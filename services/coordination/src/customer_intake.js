@@ -124,6 +124,13 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
     };
   }
 
+  function requireCurrentClarification(body, latest) {
+    if (Object.hasOwn(body, 'expected_clarification_id')
+        && body.expected_clarification_id !== (latest?.clarification_id ?? null)) {
+      throw new TeamError('CONFLICT', 'Clarifications changed since this request was read');
+    }
+  }
+
   function submit(identity, body) {
     requireAccount(identity);
     const requestId = assertNonEmptyString(body.request_id, 'request_id', 128);
@@ -149,6 +156,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
         if (prior.question !== question) throw new TeamError('CONFLICT', 'This clarification ID has a different question');
         return { request: ownerView(row) };
       }
+      requireCurrentClarification(body, rounds.at(-1));
       if (row.task_id !== null || rounds.at(-1)?.answer === null) {
         throw new TeamError('CONFLICT', 'Only an unassigned request without a pending question can be clarified');
       }
@@ -195,6 +203,9 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   function assign(body) {
     return board.tx(() => {
       const row = readRequest(body.customer_request_id);
+      if (row.task_id === null && Object.hasOwn(body, 'expected_clarification_id')) {
+        requireCurrentClarification(body, readClarifications.all(row.sequence).at(-1));
+      }
       const { assignment } = assignTask(body, row.request_id);
       return { request: link(row, assignment.task_id), assignment };
     });
@@ -228,6 +239,9 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       return { request: customerView(readRequest(params.request_id)) };
     } },
     'GET /team/requests': { auth: 'owner', handle: ({ params }) => list(params, ownerView) },
+    'GET /team/requests/detail': { auth: 'owner', handle: ({ params }) => ({
+      request: ownerView(readRequest(params.request_id)),
+    }) },
     'POST /team/requests/clarify': { auth: 'owner', handle: ({ body }) => ask(body) },
     'POST /team/requests/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/requests/link': { auth: 'owner', handle: ({ body }) => {

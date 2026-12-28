@@ -51,6 +51,8 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   const workAgent = { agent_id: 'member', name: 'Member', role: 'member', parent_agent_id: 'lead', device_id: worker.device_id };
   await call('/team/agents/upsert', lead);
   await call('/team/agents/upsert', workAgent);
+  await call('/team/agents', undefined, customerHeaders, 401);
+  assert.deepEqual((await call('/team/agents')).agents.map((agent) => agent.agent_id), ['lead', 'member']);
   const spec = { request_id: 'first-task', agent_id: 'member', runtime: 'codex', title: 'Record arithmetic',
     brief: 'Compute 6 times 7', acceptance: 'Evidence contains 42' };
   const assignRoute = '/team/requests/assign';
@@ -60,7 +62,11 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   await call(assignRoute, { ...customerAssignment, agent_id: 'unknown' }, undefined, 400);
   assert.deepEqual(server.board.readAllTasks(), []);
   assert.equal((await call(customerDetail, undefined, customerHeaders)).request.status, 'received');
-  const question = { request_id: intake.request_id, clarification_id: 'format', question: 'How should we report the answer?' };
+  const ownerDetail = `/team/requests/detail?request_id=${intake.request_id}`;
+  await call(ownerDetail, undefined, customerHeaders, 401);
+  assert.equal((await call(ownerDetail)).request.task_id, null);
+  const question = { request_id: intake.request_id, clarification_id: 'format',
+    question: 'How should we report the answer?', expected_clarification_id: null };
   await call('/team/requests/clarify', question, customerHeaders, 401);
   const asked = await call('/team/requests/clarify', question);
   assert.equal(asked.request.status, 'needs_clarification');
@@ -78,9 +84,13 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   assert.equal(answered.request.clarifications[0].answer, answer.answer);
   assert.deepEqual(await call('/customer/requests/answer', answer, customerHeaders), answered);
   await call('/customer/requests/answer', { ...answer, answer: 'Changed.' }, customerHeaders, 409);
+  await call('/team/requests/clarify', { ...question, clarification_id: 'stale' }, undefined, 409);
+  await call(assignRoute, { ...customerAssignment, expected_clarification_id: null }, undefined, 409);
+  assert.deepEqual(server.board.readAllTasks(), []);
   await server.close();
   server = await start();
   assert.deepEqual(await call(customerDetail, undefined, customerHeaders), answered);
+  customerAssignment.expected_clarification_id = question.clarification_id;
   const [created, retried] = await Promise.all([call(assignRoute, customerAssignment), call(assignRoute, customerAssignment)]);
   assert.deepEqual(retried, created);
   const { assignment } = created;

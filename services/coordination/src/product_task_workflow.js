@@ -416,6 +416,7 @@ export function createProductTaskWorkflow({ board, directory }) {
   }
 
   const routes = {
+    'GET /team/agents': { auth: 'owner', handle: () => directory.roster({ accountId: directory.accountId }) },
     'POST /team/tasks/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/tasks/reassign': { auth: 'owner', handle: ({ body }) => reassign(body) },
     'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => details(params.task_id) },
