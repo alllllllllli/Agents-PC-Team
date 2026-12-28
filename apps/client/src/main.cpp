@@ -1423,7 +1423,7 @@ private:
         return card;
     }
 
-    void prepare_reassignment(QWidget* panel, QLabel* status, QPushButton* move, const QUrl& endpoint,
+    void prepare_reassignment(QWidget* panel, QLabel* status, const QUrl& endpoint,
                               const QByteArray& owner_token, const QString& task_id, const QString& current_agent) {
         const auto connection_matches = [this, endpoint, owner_token] {
             return endpoint == device_service_url(endpoint_input_->text()) && endpoint == owner_credential_endpoint_
@@ -1434,14 +1434,14 @@ private:
             return;
         }
 
-        move->setEnabled(false);
+        panel->setEnabled(false);
         status->setText("正在读取可转派成员…");
         auto* roster_reply = network_->get(task_request(endpoint, "/team/agents", owner_token));
         connect(roster_reply, &QNetworkReply::finished, panel,
-                [this, roster_reply, panel, status, move, endpoint, owner_token, task_id, current_agent,
+                [this, roster_reply, panel, status, endpoint, owner_token, task_id, current_agent,
                  connection_matches] {
             const auto result = read_device_reply(roster_reply);
-            move->setEnabled(true);
+            panel->setEnabled(true);
             if (!connection_matches()) {
                 status->setText("协调服务连接已更改，请重新打开任务详情。");
                 return;
@@ -1478,30 +1478,32 @@ private:
 
             const auto agent_id = member->currentData().toString();
             const QJsonObject body{{"task_id", task_id}, {"agent_id", agent_id}};
-            move->setEnabled(false);
+            panel->setEnabled(false);
             status->setText("正在转派任务…");
             auto* reply = network_->post(task_request(endpoint, "/team/tasks/reassign", owner_token),
                 QJsonDocument(body).toJson(QJsonDocument::Compact));
             connect(reply, &QNetworkReply::finished, panel,
-                    [this, reply, panel, status, move, endpoint, owner_token, task_id, agent_id,
+                    [this, reply, panel, status, endpoint, owner_token, task_id, agent_id,
                      connection_matches] {
                 const auto result = read_device_reply(reply);
                 if (!result.error.isEmpty()) {
                     status->setText("转派失败：" + result.error);
-                    move->setEnabled(true);
+                    panel->setEnabled(true);
                     return;
                 }
                 const auto assignment = result.body.value("assignment").toObject();
                 if (assignment.value("task_id").toString() != task_id
                     || assignment.value("agent_id").toString() != agent_id) {
                     status->setText("无法确认转派结果，请重新打开任务详情核对。");
-                    move->setEnabled(true);
+                    panel->setEnabled(true);
                     return;
                 }
                 status->setText("任务已转派。");
                 if (connection_matches()) {
                     load_assignment_details(panel, endpoint, owner_token, task_id);
                     load_tasks("任务已转派。");
+                } else {
+                    panel->setEnabled(true);
                 }
             });
             connect(panel, &QObject::destroyed, reply, &QObject::deleteLater);
@@ -1510,6 +1512,7 @@ private:
     }
 
     void load_assignment_details(QWidget* panel, const QUrl& endpoint, const QByteArray& token, const QString& task_id) {
+        panel->setEnabled(false);
         auto request = task_request(endpoint, "/team/tasks/detail", token);
         auto url = request.url();
         QUrlQuery query;
@@ -1520,7 +1523,8 @@ private:
         connect(reply, &QNetworkReply::finished, panel, [this, reply, panel, endpoint, token, task_id] {
             const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const auto result = read_device_reply(reply);
-            if (status == 404) return;
+            panel->setEnabled(true);
+            if (status == 404 && panel->layout() == nullptr) return;
             if (auto* old_layout = panel->layout()) {
                 while (auto* item = old_layout->takeAt(0)) {
                     delete item->widget();
@@ -1534,6 +1538,18 @@ private:
             auto* heading = new QLabel("设备派发与验收", panel);
             heading->setObjectName("cardTitle");
             layout->addWidget(heading);
+            auto* refresh = new QPushButton("刷新设备执行状态", panel);
+            layout->addWidget(refresh, 0, Qt::AlignLeft);
+            connect(refresh, &QPushButton::clicked, panel, [this, panel, refresh, endpoint, token, task_id] {
+                if (endpoint != device_service_url(endpoint_input_->text()) || endpoint != owner_credential_endpoint_
+                    || token != token_input_->text().trimmed().toUtf8()) {
+                    refresh->setText("协调服务连接已更改，请重新打开任务详情");
+                    refresh->setEnabled(false);
+                    return;
+                }
+                refresh->setText("正在刷新设备执行状态…");
+                load_assignment_details(panel, endpoint, token, task_id);
+            });
             const auto add_line = [panel, layout](const QString& value) {
                 auto* row = new QLabel(value, panel);
                 row->setTextFormat(Qt::PlainText);
@@ -1567,8 +1583,8 @@ private:
                 layout->addWidget(move, 0, Qt::AlignLeft);
                 auto* move_status = add_line("原执行设备有有效租约时，任务需等到租约到期才能转派。");
                 const auto agent_id = assignment.value("agent_id").toString();
-                connect(move, &QPushButton::clicked, panel, [this, panel, move_status, move, endpoint, token, task_id, agent_id] {
-                    prepare_reassignment(panel, move_status, move, endpoint, token, task_id, agent_id);
+                connect(move, &QPushButton::clicked, panel, [this, panel, move_status, endpoint, token, task_id, agent_id] {
+                    prepare_reassignment(panel, move_status, endpoint, token, task_id, agent_id);
                 });
             }
 
@@ -1609,8 +1625,8 @@ private:
             layout->addLayout(actions);
             const bool can_accept = admissible && outcome == "pass" && !body.isEmpty();
             accept->setEnabled(can_accept);
-            const auto review = [this, panel, endpoint, token, task_id, evidence_id, note, status_label,
-                                 accept, return_task, can_accept](const QString& decision) {
+            const auto review = [this, panel, endpoint, token, task_id, evidence_id, note, status_label]
+                                (const QString& decision) {
                 if (endpoint != device_service_url(endpoint_input_->text())
                     || token != token_input_->text().trimmed().toUtf8()) {
                     status_label->setText("协调服务连接已更改，请从任务页重新打开详情。");
@@ -1618,18 +1634,16 @@ private:
                 }
                 QJsonObject body{{"task_id", task_id}, {"evidence_id", evidence_id}, {"decision", decision}};
                 if (!note->text().trimmed().isEmpty()) body.insert("note", note->text().trimmed());
-                accept->setEnabled(false);
-                return_task->setEnabled(false);
+                panel->setEnabled(false);
                 status_label->setText("正在提交验收决定…");
                 auto* reply = network_->post(task_request(endpoint, "/team/tasks/review", token),
                     QJsonDocument(body).toJson(QJsonDocument::Compact));
                 connect(reply, &QNetworkReply::finished, panel, [this, reply, panel, endpoint, token,
-                        task_id, status_label, accept, return_task, can_accept] {
+                        task_id, status_label] {
                     const auto result = read_device_reply(reply);
                     if (!result.error.isEmpty()) {
                         status_label->setText("验收提交失败：" + result.error);
-                        accept->setEnabled(can_accept);
-                        return_task->setEnabled(true);
+                        panel->setEnabled(true);
                         return;
                     }
                     load_assignment_details(panel, endpoint, token, task_id);
