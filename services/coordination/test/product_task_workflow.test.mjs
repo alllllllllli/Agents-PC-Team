@@ -207,3 +207,59 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   assert.notEqual(newClaim.attempt, dependentClaim.attempt);
   assert.equal(executed, 1);
 });
+
+test('worker retries a dropped lease heartbeat and stops on a rejected lease', async (t) => {
+  const cases = [
+    { name: 'recovers without rerunning work', failure: new TypeError('fetch failed'), expectedRenewals: 2 },
+    { name: 'stops before submitting stale evidence', failure: Object.assign(new Error('Lease has expired'), { status: 409 }),
+      expectedRenewals: 1 },
+  ];
+  for (const { name, failure, expectedRenewals } of cases) await t.test(name, async () => {
+    const action = { task_id: 'calculation', attempt: 'first-attempt' };
+    const assignment = { task_id: action.task_id, agent_id: 'member', runtime: 'codex' };
+    const submitted = { ...assignment, state: 'review' };
+    const evidence = { outcome: 'pass', evidence: '6 × 7 = 42' };
+    const recovered = Promise.withResolvers();
+    let renewals = 0;
+    let executions = 0;
+    let submissions = 0;
+    const request = async (route, body) => {
+      switch (route) {
+        case '/devices/heartbeat':
+          return {};
+        case '/worker/tasks':
+          return { assignments: [assignment] };
+        case '/worker/tasks/claim':
+          // Shorten the worker's initial heartbeat wait. The fixture controls lease validity.
+          return { assignment, attempt: action.attempt, lease_ms: 4 };
+        case '/worker/tasks/heartbeat':
+          assert.deepEqual(body, action);
+          if (++renewals === 1) throw failure;
+          recovered.resolve();
+          return { lease_ms: 4 };
+        case '/worker/tasks/submit':
+          submissions++;
+          assert.deepEqual(body, { ...action, ...evidence });
+          return { assignment: submitted };
+        default:
+          assert.fail(`Unexpected route ${route}`);
+      }
+    };
+    const run = runAssignedTask({ request, runtime: 'codex', execute: async ({ signal }) => {
+      executions++;
+      await Promise.race([recovered.promise, new Promise((_, reject) => {
+        signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+      })]);
+      return evidence;
+    } });
+    if (failure.status === 409) {
+      await assert.rejects(run, { status: 409 });
+      assert.equal(submissions, 0);
+    } else {
+      assert.deepEqual(await run, submitted);
+      assert.equal(submissions, 1);
+    }
+    assert.equal(renewals, expectedRenewals);
+    assert.equal(executions, 1);
+  });
+});

@@ -141,6 +141,19 @@ export async function runAssignedTask({ request, runtime, execute, delegate = fa
   return runTask({ request, claim, execute, delegate, onWarning });
 }
 
+async function retryHeartbeat(send, signal) {
+  for (let attempt = 0; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return await send();
+    } catch (error) {
+      const rejected = error.status >= 400 && error.status < 500 && ![408, 429].includes(error.status);
+      if (attempt === 2 || rejected) throw error;
+      await delay(1000 * (attempt + 1), undefined, { signal });
+    }
+  }
+}
+
 async function runTask({ request, claim, execute, delegate, onWarning, parentSignal }) {
   const candidate = claim.assignment;
   const action = { task_id: candidate.task_id, attempt: claim.attempt };
@@ -153,8 +166,10 @@ async function runTask({ request, claim, execute, delegate, onWarning, parentSig
     try {
       while (true) {
         await delay(claim.lease_ms / 4, undefined, { signal: renewals.signal });
-        await request('/worker/tasks/heartbeat', action);
-        await request('/devices/heartbeat', presence);
+        await retryHeartbeat(async () => {
+          await request('/worker/tasks/heartbeat', action);
+          await request('/devices/heartbeat', presence);
+        }, renewals.signal);
       }
     } catch (error) {
       if (!renewals.signal.aborted) execution.abort(error);
