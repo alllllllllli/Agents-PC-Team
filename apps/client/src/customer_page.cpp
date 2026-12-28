@@ -18,6 +18,8 @@
 #include <QUuid>
 #include <QVBoxLayout>
 
+#include <utility>
+
 namespace {
 
 QNetworkRequest customer_request(QUrl service, const QString& path, const QByteArray& token,
@@ -65,8 +67,8 @@ QLabel* text_label(const QString& text, QWidget* parent) {
 
 }  // namespace
 
-CustomerPage::CustomerPage(QNetworkAccessManager& network, QWidget* parent)
-    : QFrame(parent), network_(network) {
+CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispatch, QWidget* parent)
+    : QFrame(parent), network_(network), dispatch_(std::move(dispatch)) {
     setObjectName("page");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(28, 28, 28, 28);
@@ -222,6 +224,12 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
         const auto task = request.value("task_id").toString();
         if (!task.isEmpty()) layout->addWidget(text_label("关联任务：" + task, card));
         if (task.isEmpty() && !request_id.isEmpty()) {
+            const auto message = request.value("message").toString();
+            auto* dispatch = new QPushButton("派发此需求…", card);
+            connect(dispatch, &QPushButton::clicked, this, [this, request_id, message] {
+                if (!active_reply_ && owner_mode_) dispatch_(request_id, message);
+            });
+            layout->addWidget(dispatch, 0, Qt::AlignLeft);
             auto* link = new QPushButton("关联已派发任务…", card);
             connect(link, &QPushButton::clicked, this, [this, request_id] { link_request(request_id); });
             layout->addWidget(link, 0, Qt::AlignLeft);

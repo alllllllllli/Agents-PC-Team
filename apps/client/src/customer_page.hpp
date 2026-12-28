@@ -6,6 +6,8 @@
 #include <QPointer>
 #include <QUrl>
 
+#include <functional>
+
 class QBoxLayout;
 class QLabel;
 class QNetworkAccessManager;
@@ -15,12 +17,14 @@ class QVBoxLayout;
 
 class CustomerPage final : public QFrame {
 public:
-    explicit CustomerPage(QNetworkAccessManager& network, QWidget* parent = nullptr);
+    using DispatchRequest = std::function<void(const QString& request_id, const QString& message)>;
+    CustomerPage(QNetworkAccessManager& network, DispatchRequest dispatch, QWidget* parent = nullptr);
 
     void set_connection(const QUrl& service, const QString& account,
                         const QByteArray& device_token, const QByteArray& owner_token);
     void set_compact(bool compact);
     void refresh();
+    void set_status(const QString& message, bool error = false);
 
 private:
     void read_requests(bool append, const QString& success_message = {});
@@ -32,9 +36,9 @@ private:
                       const QString& pending_key = {});
     void clear_requests();
     void update_controls();
-    void set_status(const QString& message, bool error = false);
 
     QNetworkAccessManager& network_;
+    DispatchRequest dispatch_;
     QUrl service_;
     QString account_;
     QByteArray device_token_;

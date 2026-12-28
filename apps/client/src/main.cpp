@@ -191,7 +191,9 @@ public:
         add_page_navigation(navigation_layout, "会话", 3);
         navigation_layout->addStretch();
 
-        customer_page_ = new CustomerPage(*network_, pages_);
+        customer_page_ = new CustomerPage(*network_, [this](const QString& request_id, const QString& message) {
+            prepare_assignment(request_id, message);
+        }, pages_);
         pages_->addWidget(customer_page_);
         // The team page shares the network endpoint with the tasks page.
         auto* tasks_page = make_tasks_page();
@@ -701,19 +703,25 @@ private:
         const QString& success_message,
         const QString& pending_request_key = {},
         bool product_assignment = false) {
+        const bool from_customer = path == "/team/requests/assign";
+        const auto report = [this, from_customer](const QString& message, bool error) {
+            if (from_customer) customer_page_->set_status(message, error);
+            else set_task_state(message, error);
+        };
         if (active_task_write_request_ != nullptr) {
-            set_task_state("上一项任务操作仍在进行，请稍后再试。", true);
+            report("上一项任务操作仍在进行，请稍后再试。", true);
             return;
         }
         const auto endpoint = task_service_endpoint();
         if (endpoint.isEmpty()) return;
         const auto token = token_input_->text().trimmed().toUtf8();
         const auto request = task_request(endpoint, path, token);
-        set_task_state("正在提交任务操作…", false);
+        report("正在提交任务操作…", false);
         auto* reply = network_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
         active_task_write_request_ = reply;
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, endpoint, token, success_message, pending_request_key, product_assignment] {
+                [this, reply, endpoint, token, success_message, pending_request_key, product_assignment,
+                 from_customer, report] {
             if (active_task_write_request_ != reply) {
                 reply->deleteLater();
                 return;
@@ -744,7 +752,7 @@ private:
                     }
                     if (!hint.isEmpty()) message += QString("\n%1").arg(hint);
                 }
-                if (connection_unchanged) set_task_state(message, true);
+                if (connection_unchanged) report(message, true);
                 return;
             }
             const auto response = document.object();
@@ -753,7 +761,7 @@ private:
                 const auto service_message = error.value("message").toString("协调服务拒绝了任务操作。");
                 const auto hint = error.value("hint").toString();
                 if (connection_unchanged) {
-                    set_task_state(hint.isEmpty() ? service_message : service_message + "\n" + hint, true);
+                    report(hint.isEmpty() ? service_message : service_message + "\n" + hint, true);
                 }
                 return;
             }
@@ -763,37 +771,50 @@ private:
             }
             if (!connection_unchanged) return;
             const auto task_id = response.value("assignment").toObject().value("task_id").toString();
+            if (from_customer) {
+                customer_page_->refresh();
+                return;
+            }
             load_tasks(product_assignment && !task_id.isEmpty()
                 ? QString("%1 任务 ID：%2").arg(success_message, task_id) : success_message);
         });
     }
 
-    void prepare_assignment() {
-        if (active_task_write_request_ != nullptr || assignment_roster_pending_) return;
+    void prepare_assignment(const QString& customer_request_id = {}, const QString& customer_message = {}) {
+        const auto report = [this, from_customer = !customer_request_id.isEmpty()](const QString& message, bool error) {
+            if (from_customer) customer_page_->set_status(message, error);
+            else set_task_state(message, error);
+        };
+        if (active_task_write_request_ != nullptr || assignment_roster_pending_) {
+            report("上一项任务操作仍在进行，请稍后再试。", true);
+            return;
+        }
         const auto endpoint = task_service_endpoint();
         if (endpoint.isEmpty()) return;
         const auto owner_token = token_input_->text().trimmed().toUtf8();
         if (owner_token.isEmpty()) {
-            set_task_state("派发任务需要拥有者写密钥。", true);
+            report("派发任务需要拥有者写密钥。", true);
             token_input_->setFocus();
             return;
         }
         const auto device_token = session_token_input_->text().trimmed().toUtf8();
         if (endpoint != credential_endpoint_ || device_token.isEmpty()) {
-            set_task_state("请先在团队页配对此设备，再派发任务。", true);
+            report("请先在团队页配对此设备，再派发任务。", true);
             return;
         }
         const auto request = device_request(endpoint, "/team/roster", device_token);
         assignment_roster_pending_ = true;
-        set_task_state("正在读取可派发成员…", false);
+        report("正在读取可派发成员…", false);
         auto* reply = network_->get(request);
-        connect(reply, &QNetworkReply::finished, this, [this, reply, endpoint, owner_token] {
+        connect(reply, &QNetworkReply::finished, this,
+                [this, reply, endpoint, owner_token, device_token, customer_request_id, customer_message, report] {
             assignment_roster_pending_ = false;
             const auto result = read_device_reply(reply);
             if (endpoint != device_service_url(endpoint_input_->text())
-                || owner_token != token_input_->text().trimmed().toUtf8()) return;
+                || owner_token != token_input_->text().trimmed().toUtf8()
+                || device_token != session_token_input_->text().trimmed().toUtf8()) return;
             if (!result.error.isEmpty()) {
-                set_task_state("无法读取团队名册。请在团队页完成设备配对后重试。\n" + result.error, true);
+                report("无法读取团队名册。请在团队页完成设备配对后重试。\n" + result.error, true);
                 return;
             }
             const auto devices = result.body.value("devices").toArray();
@@ -814,16 +835,23 @@ private:
                 }
             }
             if (choices.isEmpty()) {
-                set_task_state("没有绑定到已配对设备的团队成员。", true);
+                report("没有绑定到已配对设备的团队成员。", true);
                 return;
             }
-            create_service_task(choices);
+            report({}, false);
+            create_service_task(choices, customer_request_id, customer_message);
         });
     }
 
-    void create_service_task(const QList<QPair<QString, QString>>& members = {}) {
+    void create_service_task(const QList<QPair<QString, QString>>& members = {},
+                             const QString& customer_request_id = {}, const QString& customer_message = {}) {
+        const bool from_customer = !customer_request_id.isEmpty();
+        const auto report = [this, from_customer](const QString& message, bool error) {
+            if (from_customer) customer_page_->set_status(message, error);
+            else set_task_state(message, error);
+        };
         if (active_task_write_request_ != nullptr) {
-            set_task_state("上一项任务操作仍在进行，请稍后再试。", true);
+            report("上一项任务操作仍在进行，请稍后再试。", true);
             return;
         }
         const bool is_assignment = !members.isEmpty();
@@ -843,6 +871,7 @@ private:
         auto* brief = new QTextEdit(&dialog);
         brief->setAccessibleName("任务说明");
         brief->setPlaceholderText("背景与执行要求（最多 4000 字）");
+        if (from_customer) brief->setPlainText(customer_message);
         auto* acceptance = new QTextEdit(&dialog);
         acceptance->setAccessibleName("验收标准");
         acceptance->setPlaceholderText("验收标准（最多 4000 字）");
@@ -884,7 +913,7 @@ private:
         const auto acceptance_text = acceptance->toPlainText().trimmed();
         if (title_text.isEmpty() || title_text.size() > 200
             || brief_text.size() > 4000 || acceptance_text.size() > 4000) {
-            set_task_state("标题不能为空且最多 200 字，说明和验收最多 4000 字。", true);
+            report("标题不能为空且最多 200 字，说明和验收最多 4000 字。", true);
             return;
         }
 
@@ -892,7 +921,9 @@ private:
         body.insert("title", title_text);
         if (!brief_text.isEmpty()) body.insert("brief", brief_text);
         if (!acceptance_text.isEmpty()) body.insert("acceptance", acceptance_text);
-        const auto route = is_assignment ? QString("/team/tasks/assign") : QString("/task/create");
+        const auto route = from_customer ? QString("/team/requests/assign")
+            : is_assignment ? QString("/team/tasks/assign") : QString("/task/create");
+        if (from_customer) body.insert("customer_request_id", customer_request_id);
         if (is_assignment) {
             body.insert("agent_id", member->currentData().toString());
             body.insert("runtime", runtime->currentData().toString());
@@ -914,7 +945,7 @@ private:
             settings.setValue(pending_request_key, request_id);
             settings.sync();
             if (settings.status() != QSettings::NoError) {
-                set_task_state("无法保存本次创建请求编号，已取消提交以避免重试时创建重复任务。", true);
+                report("无法保存本次创建请求编号，已取消提交以避免重试时创建重复任务。", true);
                 return;
             }
         }
