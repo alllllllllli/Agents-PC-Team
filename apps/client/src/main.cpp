@@ -1344,11 +1344,9 @@ private:
     }
 
     void load_tasks(const QString& success_message = {}) {
-        if (active_task_request_ != nullptr) {
-            active_task_request_->abort();
-            active_task_request_->deleteLater();
-            active_task_request_ = nullptr;
-        }
+        auto* previous_request = active_task_request_;
+        active_task_request_ = nullptr;
+        if (previous_request) previous_request->abort();
 
         const auto endpoint = task_service_endpoint();
         if (endpoint.isEmpty()) {
