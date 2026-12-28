@@ -1548,31 +1548,38 @@ private:
             status->setText("正在转派任务…");
             auto* reply = network_->post(task_request(endpoint, "/team/tasks/reassign", owner_token),
                 QJsonDocument(body).toJson(QJsonDocument::Compact));
-            connect(reply, &QNetworkReply::finished, panel,
-                    [this, reply, panel, status, endpoint, owner_token, task_id, agent_id,
+            connect(reply, &QNetworkReply::finished, this,
+                    [this, reply, panel_guard, status, endpoint, owner_token, task_id, agent_id,
                      connection_matches] {
                 const auto result = read_device_reply(reply);
+                const auto assignment = result.body.value("assignment").toObject();
+                QString error;
                 if (!result.error.isEmpty()) {
-                    status->setText("转派失败：" + result.error);
-                    panel->setEnabled(true);
+                    error = "转派失败：" + result.error;
+                } else if (assignment.value("task_id").toString() != task_id
+                           || assignment.value("agent_id").toString() != agent_id) {
+                    error = "无法确认转派结果，请重新打开任务详情核对。";
+                }
+                if (!panel_guard) {
+                    if (connection_matches()) {
+                        if (error.isEmpty()) load_tasks("任务已转派。");
+                        else set_task_state(error, true);
+                    }
                     return;
                 }
-                const auto assignment = result.body.value("assignment").toObject();
-                if (assignment.value("task_id").toString() != task_id
-                    || assignment.value("agent_id").toString() != agent_id) {
-                    status->setText("无法确认转派结果，请重新打开任务详情核对。");
-                    panel->setEnabled(true);
+                if (!error.isEmpty()) {
+                    status->setText(error);
+                    panel_guard->setEnabled(true);
                     return;
                 }
                 status->setText("任务已转派。");
                 if (connection_matches()) {
-                    load_assignment_details(panel, endpoint, owner_token, task_id);
+                    load_assignment_details(panel_guard, endpoint, owner_token, task_id);
                     load_tasks("任务已转派。");
                 } else {
-                    panel->setEnabled(true);
+                    panel_guard->setEnabled(true);
                 }
             });
-            connect(panel, &QObject::destroyed, reply, &QObject::deleteLater);
         });
         connect(panel, &QObject::destroyed, roster_reply, &QObject::deleteLater);
     }
@@ -1711,19 +1718,27 @@ private:
                 status_label->setText("正在提交验收决定…");
                 auto* reply = network_->post(task_request(endpoint, "/team/tasks/review", token),
                     QJsonDocument(body).toJson(QJsonDocument::Compact));
-                connect(reply, &QNetworkReply::finished, panel, [this, reply, panel, endpoint, token,
-                        task_id, status_label] {
+                const auto success_message = decision == "accept" ? QString("任务已通过验收。") : QString("任务已退回。");
+                connect(reply, &QNetworkReply::finished, this, [this, reply, panel_guard = QPointer{panel},
+                        endpoint, token, task_id, status_label, success_message] {
                     const auto result = read_device_reply(reply);
-                    if (!result.error.isEmpty()) {
-                        status_label->setText("验收提交失败：" + result.error);
-                        panel->setEnabled(true);
+                    const bool connection_matches = endpoint == device_service_url(endpoint_input_->text())
+                        && token == token_input_->text().trimmed().toUtf8();
+                    if (!panel_guard) {
+                        if (connection_matches) {
+                            if (result.error.isEmpty()) load_tasks(success_message);
+                            else set_task_state("验收提交失败：" + result.error, true);
+                        }
                         return;
                     }
-                    load_assignment_details(panel, endpoint, token, task_id);
-                    if (endpoint == device_service_url(endpoint_input_->text())
-                        && token == token_input_->text().trimmed().toUtf8()) load_tasks();
+                    if (!result.error.isEmpty()) {
+                        status_label->setText("验收提交失败：" + result.error);
+                        panel_guard->setEnabled(true);
+                        return;
+                    }
+                    load_assignment_details(panel_guard, endpoint, token, task_id);
+                    if (connection_matches) load_tasks();
                 });
-                connect(panel, &QObject::destroyed, reply, &QObject::deleteLater);
             };
             connect(accept, &QPushButton::clicked, panel, [review] { review("accept"); });
             connect(return_task, &QPushButton::clicked, panel, [review] { review("return"); });
