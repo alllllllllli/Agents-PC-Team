@@ -74,6 +74,14 @@ QString team_role_text(const QString& role) {
     return "成员";
 }
 
+QString assignment_state_text(const QString& state) {
+    if (state == "assigned") return "等待设备认领";
+    if (state == "running") return "设备执行中";
+    if (state == "review") return "等待主 Agent 验收";
+    if (state == "accepted") return "已验收";
+    return state;
+}
+
 QString local_device_platform() {
 #ifdef Q_OS_ANDROID
     return "android";
@@ -111,6 +119,12 @@ QNetworkRequest device_request(QUrl service, const QString& path, const QByteArr
     request.setRawHeader("Accept", "application/json");
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
     if (!token.isEmpty()) request.setRawHeader("x-team-device-token", token);
+    return request;
+}
+
+QNetworkRequest task_request(const QUrl& service, const QString& path, const QByteArray& token) {
+    auto request = device_request(service, path);
+    if (!token.isEmpty()) request.setRawHeader("x-team-token", token);
     return request;
 }
 
@@ -231,15 +245,22 @@ public:
             team_state_->setText(token.trimmed().isEmpty()
                 ? "配对此设备，或在“会话”页输入已有设备凭证。" : "设备凭证已更新，等待刷新团队名册。");
         });
+        connect(token_input_, &QLineEdit::textChanged, this, [this](const QString& token) {
+            owner_credential_endpoint_ = token.trimmed().isEmpty() ? QUrl{} : device_service_url(endpoint_input_->text());
+            clear_task_cards();
+            set_task_state("服务密钥已更新，请刷新任务。", false);
+        });
         connect(endpoint_input_, &QLineEdit::textChanged, this, [this] {
             clear_team_roster();
+            clear_task_cards();
+            set_task_state("服务地址已更新，请刷新任务。", false);
             team_state_->setText("更新服务地址后请刷新名册，或为新服务配对设备。");
         });
         auto* team_timer = new QTimer(this);
         team_timer->setInterval(20000);
         connect(team_timer, &QTimer::timeout, this, [this] { refresh_team_roster(false); });
         team_timer->start();
-        set_task_state("填写协调服务地址后刷新任务。服务密钥只保留在当前进程内，创建和认领需要写权限。", false);
+        set_task_state("填写协调服务地址后刷新任务。派发和验收需要拥有者写密钥。", false);
     }
 
 private:
@@ -257,6 +278,7 @@ private:
             token_input_->setMinimumHeight(compact ? 42 : 0);
             task_actor_input_->setMinimumHeight(compact ? 42 : 0);
         }
+        task_actions_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         if (identity_row_ != nullptr) {
             identity_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
             session_account_input_->setMinimumHeight(compact ? 42 : 0);
@@ -590,9 +612,11 @@ private:
 
         connection_row_ = new QBoxLayout(QBoxLayout::LeftToRight);
         endpoint_input_ = new QLineEdit(page);
+        endpoint_input_->setAccessibleName("协调服务地址");
         endpoint_input_->setPlaceholderText("协调服务地址，例如 http://127.0.0.1:13090");
         token_input_ = new QLineEdit(page);
-        token_input_->setPlaceholderText("服务密钥（写操作需写权限，当前进程内）");
+        token_input_->setAccessibleName("服务密钥");
+        token_input_->setPlaceholderText("服务密钥（当前进程内）");
         token_input_->setEchoMode(QLineEdit::Password);
         task_actor_input_ = new QLineEdit(page);
         task_actor_input_->setPlaceholderText("任务操作者 ID（创建者或认领人）");
@@ -622,15 +646,18 @@ private:
         layout->addWidget(heading);
         layout->addWidget(detail);
         layout->addLayout(connection_row_);
-        auto* task_actions = new QHBoxLayout();
+        task_actions_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        auto* assign_task = new QPushButton("派发给设备…", page);
         auto* create_task = new QPushButton("新建任务", page);
         auto* claim_task = new QPushButton("认领任务 ID…", page);
+        connect(assign_task, &QPushButton::clicked, this, [this] { prepare_assignment(); });
         connect(create_task, &QPushButton::clicked, this, [this] { create_service_task(); });
         connect(claim_task, &QPushButton::clicked, this, [this] { prompt_claim_task(); });
-        task_actions->addWidget(create_task, 0, Qt::AlignLeft);
-        task_actions->addWidget(claim_task, 0, Qt::AlignLeft);
-        task_actions->addStretch();
-        layout->addLayout(task_actions);
+        task_actions_->addWidget(assign_task);
+        task_actions_->addWidget(create_task);
+        task_actions_->addWidget(claim_task);
+        task_actions_->addStretch();
+        layout->addLayout(task_actions_);
         layout->addWidget(task_state_);
         layout->addWidget(scroll_area, 1);
         return page;
@@ -646,13 +673,20 @@ private:
         service_status_->setText(message);
     }
 
-    bool valid_task_write_settings(QUrl* endpoint) {
-        *endpoint = QUrl(endpoint_input_->text().trimmed());
-        if (!endpoint->isValid() || endpoint->host().isEmpty()
-            || (endpoint->scheme() != "http" && endpoint->scheme() != "https")) {
-            set_task_state("请输入有效的 HTTP 或 HTTPS 协调服务地址。", true);
-            return false;
+    QUrl task_service_endpoint() {
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        if (endpoint.isEmpty()) {
+            set_task_state("请输入有效的协调服务地址。远程服务需要 HTTPS。", true);
+        } else if (!token_input_->text().trimmed().isEmpty() && endpoint != owner_credential_endpoint_) {
+            set_task_state("服务地址已更改，请重新输入该服务的密钥。", true);
+            return {};
         }
+        return endpoint;
+    }
+
+    bool valid_task_write_settings(QUrl* endpoint) {
+        *endpoint = task_service_endpoint();
+        if (endpoint->isEmpty()) return false;
         if (task_actor_input_->text().trimmed().isEmpty()) {
             set_task_state("请填写任务操作者 ID。服务端会将它记录为创建者或负责人。", true);
             task_actor_input_->setFocus();
@@ -673,25 +707,21 @@ private:
         const QString& path,
         const QJsonObject& body,
         const QString& success_message,
-        const QString& pending_request_key = {}) {
+        const QString& pending_request_key = {},
+        bool product_assignment = false) {
         if (active_task_write_request_ != nullptr) {
             set_task_state("上一项任务操作仍在进行，请稍后再试。", true);
             return;
         }
-        QUrl endpoint;
-        if (!valid_task_write_settings(&endpoint)) return;
-        endpoint.setPath(path);
-        endpoint.setQuery(QUrlQuery());
-        QNetworkRequest request(endpoint);
-        request.setTransferTimeout(10000);
-        request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-        request.setRawHeader("Accept", "application/json");
-        request.setRawHeader("x-team-token", token_input_->text().trimmed().toUtf8());
+        const auto endpoint = task_service_endpoint();
+        if (endpoint.isEmpty()) return;
+        const auto token = token_input_->text().trimmed().toUtf8();
+        const auto request = task_request(endpoint, path, token);
         set_task_state("正在提交任务操作…", false);
         auto* reply = network_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
         active_task_write_request_ = reply;
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, success_message, pending_request_key] {
+                [this, reply, endpoint, token, success_message, pending_request_key, product_assignment] {
             if (active_task_write_request_ != reply) {
                 reply->deleteLater();
                 return;
@@ -702,6 +732,8 @@ private:
             const auto network_error = reply->error();
             const auto network_message = reply->errorString();
             reply->deleteLater();
+            const bool connection_unchanged = endpoint == device_service_url(endpoint_input_->text())
+                && token == token_input_->text().trimmed().toUtf8();
 
             QJsonParseError parse_error;
             const auto document = QJsonDocument::fromJson(payload, &parse_error);
@@ -720,7 +752,7 @@ private:
                     }
                     if (!hint.isEmpty()) message += QString("\n%1").arg(hint);
                 }
-                set_task_state(message, true);
+                if (connection_unchanged) set_task_state(message, true);
                 return;
             }
             const auto response = document.object();
@@ -728,39 +760,103 @@ private:
                 const auto error = response.value("error").toObject();
                 const auto service_message = error.value("message").toString("协调服务拒绝了任务操作。");
                 const auto hint = error.value("hint").toString();
-                set_task_state(hint.isEmpty() ? service_message : service_message + "\n" + hint, true);
+                if (connection_unchanged) {
+                    set_task_state(hint.isEmpty() ? service_message : service_message + "\n" + hint, true);
+                }
                 return;
             }
             if (!pending_request_key.isEmpty()) {
                 QSettings settings;
                 settings.remove(pending_request_key);
             }
-            set_task_state(success_message, false);
-            load_tasks();
+            if (!connection_unchanged) return;
+            const auto task_id = response.value("assignment").toObject().value("task_id").toString();
+            load_tasks(product_assignment && !task_id.isEmpty()
+                ? QString("%1 任务 ID：%2").arg(success_message, task_id) : success_message);
         });
     }
 
-    void create_service_task() {
+    void prepare_assignment() {
+        if (active_task_write_request_ != nullptr || assignment_roster_pending_) return;
+        const auto endpoint = task_service_endpoint();
+        if (endpoint.isEmpty()) return;
+        const auto owner_token = token_input_->text().trimmed().toUtf8();
+        if (owner_token.isEmpty()) {
+            set_task_state("派发任务需要拥有者写密钥。", true);
+            token_input_->setFocus();
+            return;
+        }
+        const auto device_token = session_token_input_->text().trimmed().toUtf8();
+        if (endpoint != credential_endpoint_ || device_token.isEmpty()) {
+            set_task_state("请先在团队页配对此设备，再派发任务。", true);
+            return;
+        }
+        const auto request = device_request(endpoint, "/team/roster", device_token);
+        assignment_roster_pending_ = true;
+        set_task_state("正在读取可派发成员…", false);
+        auto* reply = network_->get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, endpoint, owner_token] {
+            assignment_roster_pending_ = false;
+            const auto result = read_device_reply(reply);
+            if (endpoint != device_service_url(endpoint_input_->text())
+                || owner_token != token_input_->text().trimmed().toUtf8()) return;
+            if (!result.error.isEmpty()) {
+                set_task_state("无法读取团队名册。请在团队页完成设备配对后重试。\n" + result.error, true);
+                return;
+            }
+            const auto devices = result.body.value("devices").toArray();
+            QHash<QString, QString> device_names;
+            for (const auto& item : devices) {
+                const auto device = item.toObject();
+                const auto id = device.value("device_id").toString();
+                if (!id.isEmpty()) device_names.insert(id, device.value("name").toString(id));
+            }
+            QList<QPair<QString, QString>> choices;
+            for (const auto& item : result.body.value("agents").toArray()) {
+                const auto agent = item.toObject();
+                const auto id = agent.value("agent_id").toString();
+                const auto role = agent.value("role").toString();
+                const auto device = agent.value("device_id").toString();
+                if ((role == "member" || role == "subagent") && !id.isEmpty() && device_names.contains(device)) {
+                    choices.append({id, QString("%1 · %2").arg(agent.value("name").toString(id), device_names.value(device))});
+                }
+            }
+            if (choices.isEmpty()) {
+                set_task_state("没有绑定到已配对设备的团队成员。", true);
+                return;
+            }
+            create_service_task(choices);
+        });
+    }
+
+    void create_service_task(const QList<QPair<QString, QString>>& members = {}) {
         if (active_task_write_request_ != nullptr) {
             set_task_state("上一项任务操作仍在进行，请稍后再试。", true);
             return;
         }
+        const bool is_assignment = !members.isEmpty();
         QUrl endpoint;
-        if (!valid_task_write_settings(&endpoint)) return;
+        if (is_assignment) {
+            endpoint = task_service_endpoint();
+            if (endpoint.isEmpty()) return;
+        } else if (!valid_task_write_settings(&endpoint)) return;
 
         QDialog dialog(this);
-        dialog.setWindowTitle("新建任务");
+        dialog.setWindowTitle(is_assignment ? "派发任务" : "新建任务");
         dialog.resize(520, 440);
         auto* layout = new QVBoxLayout(&dialog);
         auto* title = new QLineEdit(&dialog);
+        title->setAccessibleName("任务标题");
         title->setPlaceholderText("任务标题（必填，最多 200 字）");
         auto* brief = new QTextEdit(&dialog);
+        brief->setAccessibleName("任务说明");
         brief->setPlaceholderText("背景与执行要求（最多 4000 字）");
         auto* acceptance = new QTextEdit(&dialog);
+        acceptance->setAccessibleName("验收标准");
         acceptance->setPlaceholderText("验收标准（最多 4000 字）");
         auto* buttons = new QHBoxLayout();
         auto* cancel = new QPushButton("取消", &dialog);
-        auto* submit = new QPushButton("创建", &dialog);
+        auto* submit = new QPushButton(is_assignment ? "派发" : "创建", &dialog);
         buttons->addStretch();
         buttons->addWidget(cancel);
         buttons->addWidget(submit);
@@ -770,6 +866,22 @@ private:
         layout->addWidget(brief, 1);
         layout->addWidget(new QLabel("验收", &dialog));
         layout->addWidget(acceptance, 1);
+        QComboBox* member = nullptr;
+        QComboBox* runtime = nullptr;
+        if (is_assignment) {
+            member = new QComboBox(&dialog);
+            member->setAccessibleName("执行成员");
+            for (const auto& entry : members) member->addItem(entry.second, entry.first);
+            runtime = new QComboBox(&dialog);
+            runtime->setAccessibleName("执行方式");
+            runtime->addItem("Codex", "codex");
+            runtime->addItem("OpenCode", "opencode");
+            runtime->addItem("手动", "manual");
+            auto* options = new QFormLayout();
+            options->addRow("执行成员", member);
+            options->addRow("执行方式", runtime);
+            layout->addLayout(options);
+        }
         layout->addLayout(buttons);
         connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
         connect(submit, &QPushButton::clicked, &dialog, &QDialog::accept);
@@ -788,9 +900,16 @@ private:
         body.insert("title", title_text);
         if (!brief_text.isEmpty()) body.insert("brief", brief_text);
         if (!acceptance_text.isEmpty()) body.insert("acceptance", acceptance_text);
-        body.insert("actor", task_actor_input_->text().trimmed());
+        const auto route = is_assignment ? QString("/team/tasks/assign") : QString("/task/create");
+        if (is_assignment) {
+            body.insert("agent_id", member->currentData().toString());
+            body.insert("runtime", runtime->currentData().toString());
+        } else {
+            body.insert("actor", task_actor_input_->text().trimmed());
+        }
         QJsonObject fingerprint_input = body;
-        fingerprint_input.insert("service", endpoint_input_->text().trimmed());
+        fingerprint_input.insert("service", is_assignment ? endpoint.toString() : endpoint_input_->text().trimmed());
+        if (is_assignment) fingerprint_input.insert("route", route);
         const auto fingerprint = QCryptographicHash::hash(
             QJsonDocument(fingerprint_input).toJson(QJsonDocument::Compact),
             QCryptographicHash::Sha256).toHex();
@@ -807,8 +926,8 @@ private:
                 return;
             }
         }
-        body.insert("requestId", request_id);
-        send_task_write("/task/create", body, "任务已创建。", pending_request_key);
+        body.insert(is_assignment ? "request_id" : "requestId", request_id);
+        send_task_write(route, body, is_assignment ? "任务已派发。" : "任务已创建。", pending_request_key, is_assignment);
     }
 
     void prompt_claim_task() {
@@ -839,51 +958,45 @@ private:
         }
     }
 
-    void load_tasks() {
+    void load_tasks(const QString& success_message = {}) {
         if (active_task_request_ != nullptr) {
             active_task_request_->abort();
             active_task_request_->deleteLater();
             active_task_request_ = nullptr;
         }
 
-        QUrl endpoint(endpoint_input_->text().trimmed());
-        if (!endpoint.isValid() || endpoint.host().isEmpty()
-            || (endpoint.scheme() != "http" && endpoint.scheme() != "https")) {
+        const auto endpoint = task_service_endpoint();
+        if (endpoint.isEmpty()) {
             clear_task_cards();
-            set_task_state("请输入有效的 HTTP 或 HTTPS 协调服务地址。", true);
-            set_service_status("服务地址无效");
+            set_service_status("请检查连接设置");
             return;
         }
         QSettings settings;
         settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
-        endpoint.setPath("/task/list");
         QUrlQuery query;
         query.addQueryItem("limit", "100");
-        endpoint.setQuery(query);
-
-        QNetworkRequest request(endpoint);
-        request.setTransferTimeout(10000);
-        request.setRawHeader("Accept", "application/json");
-        if (!token_input_->text().isEmpty()) {
-            request.setRawHeader("x-team-token", token_input_->text().toUtf8());
-        }
+        const auto token = token_input_->text().trimmed().toUtf8();
+        auto request = task_request(endpoint, "/task/list", token);
+        auto url = request.url();
+        url.setQuery(query);
+        request.setUrl(url);
         clear_task_cards();
         set_task_state("正在读取任务…", false);
         auto* reply = network_->get(request);
         active_task_request_ = reply;
-        connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        connect(reply, &QNetworkReply::finished, this, [this, reply, endpoint, token, success_message] {
             if (active_task_request_ != reply) {
                 reply->deleteLater();
                 return;
             }
             active_task_request_ = nullptr;
-            if (reply == nullptr) return;
-
             const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const auto payload = reply->readAll();
             const auto network_error = reply->error();
             const auto network_message = reply->errorString();
             reply->deleteLater();
+            if (endpoint != device_service_url(endpoint_input_->text())
+                || token != token_input_->text().trimmed().toUtf8()) return;
 
             QJsonParseError parse_error;
             const auto document = QJsonDocument::fromJson(payload, &parse_error);
@@ -911,7 +1024,9 @@ private:
             for (const auto& value : tasks) {
                 if (value.isObject()) task_cards_layout_->addWidget(make_service_task_card(value.toObject()));
             }
-            if (task_cards_layout_->count() == 0) {
+            if (!success_message.isEmpty()) {
+                set_task_state(success_message, false);
+            } else if (task_cards_layout_->count() == 0) {
                 set_task_state("服务已连接，目前没有任务。", false);
             } else {
                 set_task_state(QString("已从协调服务读取 %1 条任务。")
@@ -930,8 +1045,10 @@ private:
         const auto task_id = task.value("task_id").toString("未知任务");
         const auto title_text = task.value("title").toString(task_id);
         auto* title = new QLabel(title_text, card);
+        title->setTextFormat(Qt::PlainText);
         title->setObjectName("cardTitle");
         auto* brief = new QLabel(task.value("brief").toString(), card);
+        brief->setTextFormat(Qt::PlainText);
         brief->setWordWrap(true);
         const auto owner = task.value("owner_session").toString(
             task.value("lease_owner").toString(task.value("created_by").toString("未记录")));
@@ -941,7 +1058,7 @@ private:
             : task.value("version").toVariant().toLongLong();
         const auto stale = task.value("stale").toInt() != 0;
         auto* metadata = new QLabel(
-            QString("负责人会话：%1 · 状态：%2 · 修订：%3%4 · 设备归属待接入")
+            QString("负责人：%1 · 状态：%2 · 修订：%3%4")
                 .arg(owner, status)
                 .arg(QString::number(revision))
                 .arg(stale ? " · 租约已失效" : ""), card);
@@ -966,13 +1083,127 @@ private:
         return card;
     }
 
+    void load_assignment_details(QWidget* panel, const QUrl& endpoint, const QByteArray& token, const QString& task_id) {
+        auto request = task_request(endpoint, "/team/tasks/detail", token);
+        auto url = request.url();
+        QUrlQuery query;
+        query.addQueryItem("task_id", task_id);
+        url.setQuery(query);
+        request.setUrl(url);
+        auto* reply = network_->get(request);
+        connect(reply, &QNetworkReply::finished, panel, [this, reply, panel, endpoint, token, task_id] {
+            const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const auto result = read_device_reply(reply);
+            if (status == 404) return;
+            if (auto* old_layout = panel->layout()) {
+                while (auto* item = old_layout->takeAt(0)) {
+                    delete item->widget();
+                    delete item;
+                }
+                delete old_layout;
+            }
+            auto* layout = new QVBoxLayout(panel);
+            layout->setContentsMargins(0, 0, 0, 0);
+            panel->show();
+            auto* heading = new QLabel("设备派发与验收", panel);
+            heading->setObjectName("cardTitle");
+            layout->addWidget(heading);
+            const auto add_line = [panel, layout](const QString& value) {
+                auto* row = new QLabel(value, panel);
+                row->setTextFormat(Qt::PlainText);
+                row->setWordWrap(true);
+                row->setTextInteractionFlags(Qt::TextSelectableByMouse);
+                layout->addWidget(row);
+                return row;
+            };
+            const auto assignment = result.body.value("assignment").toObject();
+            if (!result.error.isEmpty() || assignment.value("task_id").toString() != task_id) {
+                add_line("设备派发信息读取失败。" + result.error);
+                return;
+            }
+            const auto state = assignment.value("state").toString();
+            add_line(QString("%1 · %2\n执行成员：%3\n执行设备：%4").arg(
+                assignment_state_text(state), assignment.value("runtime").toString(),
+                assignment.value("agent_id").toString(), assignment.value("device_id").toString()));
+            const auto review_note = assignment.value("review_note").toString();
+            if (!review_note.isEmpty()) add_line("验收备注：" + review_note);
+
+            const auto evidence = result.body.value("evidence").toObject();
+            const auto evidence_id = evidence.value("evidence_id").toInteger();
+            if (evidence_id <= 0) return;
+            const bool admissible = evidence.value("admissible").toInt() != 0;
+            const auto outcome = evidence.value("outcome").toString();
+            const auto outcome_label = outcome == "pass" ? QString("通过")
+                : outcome == "fail" ? QString("失败") : QString("未确定");
+            add_line(QString("证据 #%1 · 执行结果：%2 · %3").arg(evidence_id).arg(
+                outcome_label, admissible ? "可采信" : "不可采信"));
+            const auto body = evidence.value("content").toString();
+            if (!body.isEmpty()) {
+                auto* content = new QTextEdit(panel);
+                content->setAccessibleName("执行结果正文");
+                content->setReadOnly(true);
+                content->setPlainText(body);
+                content->setMinimumHeight(160);
+                layout->addWidget(content);
+            } else {
+                add_line("执行结果正文不可用。");
+            }
+            if (state != "review") return;
+
+            auto* note = new QLineEdit(panel);
+            note->setAccessibleName("验收备注");
+            note->setPlaceholderText("验收备注（可选）");
+            note->setMaxLength(2000);
+            layout->addWidget(note);
+            auto* status_label = add_line({});
+            auto* actions = new QHBoxLayout();
+            auto* accept = new QPushButton("通过验收", panel);
+            auto* return_task = new QPushButton("退回任务", panel);
+            actions->addWidget(accept);
+            actions->addWidget(return_task);
+            actions->addStretch();
+            layout->addLayout(actions);
+            const bool can_accept = admissible && outcome == "pass" && !body.isEmpty();
+            accept->setEnabled(can_accept);
+            const auto review = [this, panel, endpoint, token, task_id, evidence_id, note, status_label,
+                                 accept, return_task, can_accept](const QString& decision) {
+                if (endpoint != device_service_url(endpoint_input_->text())
+                    || token != token_input_->text().trimmed().toUtf8()) {
+                    status_label->setText("协调服务连接已更改，请从任务页重新打开详情。");
+                    return;
+                }
+                QJsonObject body{{"task_id", task_id}, {"evidence_id", evidence_id}, {"decision", decision}};
+                if (!note->text().trimmed().isEmpty()) body.insert("note", note->text().trimmed());
+                accept->setEnabled(false);
+                return_task->setEnabled(false);
+                status_label->setText("正在提交验收决定…");
+                auto* reply = network_->post(task_request(endpoint, "/team/tasks/review", token),
+                    QJsonDocument(body).toJson(QJsonDocument::Compact));
+                connect(reply, &QNetworkReply::finished, panel, [this, reply, panel, endpoint, token,
+                        task_id, status_label, accept, return_task, can_accept] {
+                    const auto result = read_device_reply(reply);
+                    if (!result.error.isEmpty()) {
+                        status_label->setText("验收提交失败：" + result.error);
+                        accept->setEnabled(can_accept);
+                        return_task->setEnabled(true);
+                        return;
+                    }
+                    load_assignment_details(panel, endpoint, token, task_id);
+                    if (endpoint == device_service_url(endpoint_input_->text())
+                        && token == token_input_->text().trimmed().toUtf8()) load_tasks();
+                });
+                connect(panel, &QObject::destroyed, reply, &QObject::deleteLater);
+            };
+            connect(accept, &QPushButton::clicked, panel, [review] { review("accept"); });
+            connect(return_task, &QPushButton::clicked, panel, [review] { review("return"); });
+        });
+        connect(panel, &QObject::destroyed, reply, &QObject::deleteLater);
+    }
+
     void show_task_details(const QString& task_id) {
-        QUrl endpoint(endpoint_input_->text().trimmed());
-        if (!endpoint.isValid() || endpoint.host().isEmpty()
-            || (endpoint.scheme() != "http" && endpoint.scheme() != "https")) {
-            set_task_state("请输入有效的 HTTP 或 HTTPS 协调服务地址。", true);
-            return;
-        }
+        const auto endpoint = task_service_endpoint();
+        if (endpoint.isEmpty()) return;
+        const auto token = token_input_->text().trimmed().toUtf8();
 
         auto* dialog = new QDialog(this);
         dialog->setAttribute(Qt::WA_DeleteOnClose);
@@ -997,21 +1228,17 @@ private:
         dialog_layout->addWidget(close, 0, Qt::AlignRight);
         dialog->show();
 
-        endpoint.setPath("/task/get");
         QUrlQuery query;
         query.addQueryItem("taskId", task_id);
-        endpoint.setQuery(query);
-        QNetworkRequest request(endpoint);
-        request.setTransferTimeout(10000);
-        request.setRawHeader("Accept", "application/json");
-        if (!token_input_->text().isEmpty()) {
-            request.setRawHeader("x-team-token", token_input_->text().toUtf8());
-        }
+        auto request = task_request(endpoint, "/task/get", token);
+        auto url = request.url();
+        url.setQuery(query);
+        request.setUrl(url);
 
         auto* reply = network_->get(request);
         QPointer<QDialog> dialog_guard(dialog);
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, dialog_guard, task_id, endpoint] {
+                [this, reply, dialog_guard, task_id, endpoint, token] {
             const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
             const auto payload = reply->readAll();
             const auto network_error = reply->error();
@@ -1039,11 +1266,13 @@ private:
             }
 
             auto* heading_label = dialog_guard->findChild<QLabel*>();
+            heading_label->setTextFormat(Qt::PlainText);
             heading_label->setText(task.value("title").toString(task_id));
             auto* details_layout = qobject_cast<QVBoxLayout*>(
                 dialog_guard->findChild<QScrollArea*>()->widget()->layout());
             const auto add_detail = [dialog_guard, details_layout](const QString& label, const QString& value) {
                 auto* row = new QLabel(QString("%1\n%2").arg(label, value), dialog_guard);
+                row->setTextFormat(Qt::PlainText);
                 row->setWordWrap(true);
                 row->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 details_layout->addWidget(row);
@@ -1071,21 +1300,22 @@ private:
                 for (const auto& warning : warnings) warning_text.push_back(warning.toString());
                 add_detail("写入范围提示", warning_text.join("\n"));
             }
-            auto* evidence_heading = new QLabel("验收证据", dialog_guard);
+            if (!token.isEmpty()) {
+                auto* product_details = new QWidget(dialog_guard);
+                product_details->setVisible(false);
+                details_layout->addWidget(product_details);
+                load_assignment_details(product_details, endpoint, token, task_id);
+            }
+            auto* evidence_heading = new QLabel("证据历史", dialog_guard);
             evidence_heading->setObjectName("cardTitle");
             details_layout->addWidget(evidence_heading);
 
-            auto evidence_endpoint = endpoint;
-            evidence_endpoint.setPath("/task/evidence");
             QUrlQuery evidence_query;
             evidence_query.addQueryItem("taskId", task_id);
-            evidence_endpoint.setQuery(evidence_query);
-            QNetworkRequest evidence_request(evidence_endpoint);
-            evidence_request.setTransferTimeout(10000);
-            evidence_request.setRawHeader("Accept", "application/json");
-            if (!token_input_->text().isEmpty()) {
-                evidence_request.setRawHeader("x-team-token", token_input_->text().toUtf8());
-            }
+            auto evidence_request = task_request(endpoint, "/task/evidence", token);
+            auto evidence_url = evidence_request.url();
+            evidence_url.setQuery(evidence_query);
+            evidence_request.setUrl(evidence_url);
             auto* evidence_reply = network_->get(evidence_request);
             connect(evidence_reply, &QNetworkReply::finished, this,
                     [evidence_reply, dialog_guard] {
@@ -1157,6 +1387,7 @@ private:
                     card->setObjectName("taskCard");
                     auto* card_layout = new QVBoxLayout(card);
                     auto* text = new QLabel(lines.join("\n"), card);
+                    text->setTextFormat(Qt::PlainText);
                     text->setWordWrap(true);
                     text->setTextInteractionFlags(Qt::TextSelectableByMouse);
                     card_layout->addWidget(text);
@@ -1608,8 +1839,10 @@ private:
     QLabel* team_detail_{};
     QBoxLayout* team_connection_row_{};
     QUrl credential_endpoint_;
+    QUrl owner_credential_endpoint_;
     bool pairing_in_progress_{};
     bool roster_request_in_progress_{};
+    bool assignment_roster_pending_{};
     QLabel* task_state_{};
     QVBoxLayout* task_cards_layout_{};
     QLabel* service_status_{};
@@ -1628,6 +1861,7 @@ private:
     QFrame* navigation_{};
     QComboBox* mobile_page_selector_{};
     QBoxLayout* connection_row_{};
+    QBoxLayout* task_actions_{};
     QBoxLayout* identity_row_{};
 };
 
@@ -1635,6 +1869,7 @@ private:
 
 int main(int argc, char* argv[]) {
     QApplication application(argc, argv);
+    QCoreApplication::setOrganizationName("Agents-PC Team");
     TeamClientWindow window;
     window.show();
     return application.exec();
