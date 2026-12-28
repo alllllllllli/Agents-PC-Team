@@ -584,7 +584,7 @@ private:
         auto* title = new QLabel("任务", page);
         title->setObjectName("pageTitle");
         auto* heading = new QLabel("协调服务任务", page);
-        auto* detail = new QLabel("从任务服务读取真实任务状态。负责人显示服务记录的会话标识，设备映射尚未接入。", page);
+        auto* detail = new QLabel("此页显示任务及其负责人。团队页可查看成员所属设备与在线状态。", page);
         detail->setObjectName("muted");
         detail->setWordWrap(true);
 
@@ -914,7 +914,7 @@ private:
             if (task_cards_layout_->count() == 0) {
                 set_task_state("服务已连接，目前没有任务。", false);
             } else {
-                set_task_state(QString("已从协调服务读取 %1 条任务。团队成员和设备在线状态仍来自独立的本机预览。")
+                set_task_state(QString("已从协调服务读取 %1 条任务。")
                     .arg(task_cards_layout_->count()), false);
             }
         });
