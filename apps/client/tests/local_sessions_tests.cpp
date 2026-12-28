@@ -20,6 +20,22 @@ void require(bool condition, const char* message) {
     if (!condition) throw std::runtime_error(message);
 }
 
+#ifdef Q_OS_WIN
+void test_codex_resume_requires_a_local_rollout_id() {
+    LocalSessionSummary session;
+    session.source = "codex";
+    session.session_id = "rollout-2026-12-28T10-00-00-01945678-1234-7567-8123-123456789abc";
+    require(local_codex_resume_id(session) == "01945678-1234-7567-8123-123456789abc",
+            "Codex should resume by UUID while retaining the original rollout identifier");
+
+    session.source = "OpenCode";
+    require(local_codex_resume_id(session).isEmpty(), "Other providers must not launch Codex");
+    session.source = "codex";
+    session.session_id += " --last";
+    require(local_codex_resume_id(session).isEmpty(), "A malformed rollout name must not become a CLI argument");
+}
+#endif
+
 void create_opencode_database(const QString& path) {
     auto database = QSqlDatabase::addDatabase("QSQLITE", "local-session-test-opencode");
     database.setDatabaseName(path);
@@ -360,6 +376,9 @@ void test_remote_session_cache_is_account_scoped_and_applies_changes_atomically(
 int main(int argc, char* argv[]) {
     QCoreApplication application(argc, argv);
     try {
+#ifdef Q_OS_WIN
+        test_codex_resume_requires_a_local_rollout_id();
+#endif
         test_sources_are_read_metadata_only_and_workbuddy_filters_remote_or_deleted_rows();
         test_index_record_conversion_is_path_free_and_uses_service_source_names();
         test_index_record_conversion_rejects_unknown_sources_and_path_ids();

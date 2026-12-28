@@ -11,6 +11,13 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_WIN
+#include <QProcess>
+#include <QRegularExpression>
+#include <QStandardPaths>
+#include <qt_windows.h>
+#endif
+
 namespace {
 
 void read_opencode_database(const QString& path, LocalSessionReadResult& result) {
@@ -147,3 +154,40 @@ LocalSessionReadResult read_local_sessions() {
     });
     return result;
 }
+
+#ifdef Q_OS_WIN
+QString local_codex_resume_id(const LocalSessionSummary& session) {
+    if (session.source != "codex") return {};
+
+    // Keep the rollout name as the synchronized identifier. Only the local CLI needs the UUID.
+    static const QRegularExpression rollout_name(
+        R"(\Arollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-([0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})\z)");
+    return rollout_name.match(session.session_id).captured(1);
+}
+
+QString start_local_codex_session(const QString& resume_id) {
+    QString executable;
+    const auto npm_shim = QStandardPaths::findExecutable("codex.cmd");
+    if (!npm_shim.isEmpty()) {
+        const auto npm_executable = QFileInfo(npm_shim).dir().filePath(
+            "node_modules/@openai/codex/node_modules/@openai/codex-win32-x64/"
+            "vendor/x86_64-pc-windows-msvc/bin/codex.exe");
+        if (QFileInfo(npm_executable).isFile()) executable = npm_executable;
+    }
+    if (executable.isEmpty()) executable = QStandardPaths::findExecutable("codex.exe");
+    if (executable.isEmpty()) return "找不到 Codex CLI。请安装 Codex 并将其加入 PATH。";
+
+    QProcess process;
+    process.setProgram(executable);
+    process.setArguments({"resume", "--all", resume_id});
+    process.setWorkingDirectory(QDir::homePath());
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags &= ~(CREATE_NO_WINDOW | DETACHED_PROCESS);
+        args->flags |= CREATE_NEW_CONSOLE;
+        args->inheritHandles = false;
+        args->startupInfo->dwFlags &= ~(STARTF_USESTDHANDLES | STARTF_USESHOWWINDOW);
+    });
+    if (!process.startDetached()) return "无法在 Windows 终端启动 Codex。";
+    return {};
+}
+#endif

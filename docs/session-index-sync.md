@@ -37,6 +37,8 @@ The service rejects a snapshot claiming another device ID and isolates reads by 
 
 The client uploads changed local metadata and pulls account-scoped remote changes with a persisted cursor. A device-local path can be resolved only by the originating device. Remote index views show source, device, and update time without exposing transcript content.
 
+On Windows, choose **在 Codex 中打开…** on a local Codex card to resume that session with the installed Codex CLI in a new console. The client passes the UUID from the local rollout name to `codex resume --all`. The synchronized identifier remains the rollout name. Windows testing verified that the Qt button starts the CLI with the fixture UUID and that Codex CLI 0.147.0 can reopen and show the history of that fixture. The other sources currently offer index browsing.
+
 The index routes are `POST /session-index/sync` for ordered, idempotent device batches and `GET /session-index/changes?cursor=...&limit=...` for account-scoped pages. The service stores indexes in a dedicated SQLite database beside the coordination database. Route coverage includes account isolation, cursors, and tombstones. The Windows Qt client has also been verified against the local coordination service using device pairing.
 
 ## Implemented boundary

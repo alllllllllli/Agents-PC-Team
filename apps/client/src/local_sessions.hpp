@@ -20,3 +20,8 @@ struct LocalSessionReadResult {
 };
 
 LocalSessionReadResult read_local_sessions();
+
+#ifdef Q_OS_WIN
+QString local_codex_resume_id(const LocalSessionSummary& session);
+QString start_local_codex_session(const QString& resume_id);
+#endif

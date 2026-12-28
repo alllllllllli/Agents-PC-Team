@@ -2052,6 +2052,17 @@ private:
                         metadata->setObjectName("muted");
                         card_layout->addWidget(session_id);
                         card_layout->addWidget(metadata);
+#ifdef Q_OS_WIN
+                        const auto resume_id = local_codex_resume_id(session);
+                        if (!resume_id.isEmpty()) {
+                            auto* open = new QPushButton("在 Codex 中打开…", card);
+                            connect(open, &QPushButton::clicked, card, [card, resume_id] {
+                                const auto error = start_local_codex_session(resume_id);
+                                if (!error.isEmpty()) QMessageBox::warning(card, "打开会话", error);
+                            });
+                            card_layout->addWidget(open, 0, Qt::AlignLeft);
+                        }
+#endif
                         session_cards_layout_->addWidget(card);
                     }
 
