@@ -66,3 +66,5 @@ The returned request has status `completed` and its `result` contains the publis
 ## Verify locally
 
 From `services/coordination`, run `node --test test/customer_intake.test.mjs test/product_task_workflow.test.mjs`. The tests use temporary SQLite storage and paired device identities, check restart and retry behavior, and verify that only an explicitly published reply appears in the customer view.
+
+On revision `72329dd`, the native ARM64 Debug client on an Android 14 emulator paired with a local coordination service and submitted `Calculate 6 times 7.`. An authenticated Windows test fixture used the service APIs to claim the linked task and submit synthetic evidence. The owner API accepted the evidence and published `The result is 42.`. After a refresh, the Android customer view displayed **已收到结果** and the published reply. This run used API fixtures for Windows execution and owner review. Acceptance with the Windows GUI and a real CLI worker remains pending.
