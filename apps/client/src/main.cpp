@@ -430,6 +430,10 @@ private:
         team_detail_->setWordWrap(true);
         team_detail_->setTextFormat(Qt::PlainText);
         team_detail_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+        open_member_task_button_ = new QPushButton("查看当前任务…", page);
+        open_member_task_button_->setMinimumHeight(36);
+        open_member_task_button_->hide();
+        connect(open_member_task_button_, &QPushButton::clicked, this, [this] { open_member_task(); });
         revoke_device_button_ = new QPushButton("撤销设备配对…", page);
         revoke_device_button_->setMinimumHeight(36);
         revoke_device_button_->hide();
@@ -438,8 +442,10 @@ private:
                 [this](QTreeWidgetItem* item) {
             team_detail_->setText(item ? item->data(0, Qt::UserRole + 1).toString() : QString{});
             revoke_device_button_->setVisible(item && !item->data(0, Qt::UserRole + 2).toString().isEmpty());
+            open_member_task_button_->setVisible(item && !item->data(0, Qt::UserRole + 3).toString().isEmpty());
         });
         layout->addWidget(team_detail_);
+        layout->addWidget(open_member_task_button_, 0, Qt::AlignLeft);
         layout->addWidget(revoke_device_button_, 0, Qt::AlignLeft);
         return page;
     }
@@ -448,8 +454,23 @@ private:
         team_roster_->clear();
         team_roster_->hide();
         team_detail_->clear();
+        open_member_task_button_->hide();
         revoke_device_button_->hide();
         roster_device_id_.clear();
+    }
+
+    void open_member_task() {
+        const auto* item = team_roster_->currentItem();
+        if (item == nullptr) return;
+        const auto task_id = item->data(0, Qt::UserRole + 3).toString();
+        if (task_id.isEmpty()) return;
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        if (endpoint.isEmpty() || endpoint != credential_endpoint_) return;
+        if (endpoint != owner_credential_endpoint_ || token_input_->text().trimmed().isEmpty()) {
+            team_state_->setText("请在“任务”页输入当前服务的密钥，再返回团队查看任务详情。");
+            return;
+        }
+        show_task_details(task_id);
     }
 
     void revoke_device() {
@@ -892,7 +913,8 @@ private:
             const auto status = team_status_text(agent.value("status").toString());
             const auto device_id = agent.value("device_id").toString();
             const auto device = device_id.isEmpty() ? QString("未分配设备") : device_names.value(device_id, device_id);
-            const auto task = agent.value("current_task_id").toString("无当前任务");
+            const auto task_id = agent.value("current_task_id").toString();
+            const auto task = task_id.isEmpty() ? QString("无当前任务") : task_id;
             const auto parent_task = agent.value("parent_task_id").toString();
             auto* item = new QTreeWidgetItem(agent_group, QStringList{
                 QString("%1 · %2 · %3 · %4 · %5").arg(name, role, device, status, task)});
@@ -900,6 +922,7 @@ private:
             if (!parent_task.isEmpty()) details += "\n上级任务：" + parent_task;
             item->setData(0, Qt::UserRole + 1, details);
             item->setData(0, Qt::UserRole, "agent:" + id);
+            item->setData(0, Qt::UserRole + 3, task_id);
             if (item->data(0, Qt::UserRole).toString() == previous) selected = item;
             agent_items.insert(id, item);
         }
@@ -2345,6 +2368,7 @@ private:
     QLabel* team_state_{};
     QTreeWidget* team_roster_{};
     QLabel* team_detail_{};
+    QPushButton* open_member_task_button_{};
     QPushButton* revoke_device_button_{};
     QBoxLayout* team_connection_row_{};
     QUrl credential_endpoint_;

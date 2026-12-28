@@ -2,6 +2,8 @@
 
 A fixed member can delegate a portion of an assigned task while it holds the parent task lease. Each temporary subagent has its own task, evidence, and lease. It runs on the fixed member's paired device, appears under that member in the team roster, and leaves the live roster when accepted or canceled. The fixed member reviews the child evidence and submits its own evidence for the parent task. The lead then reviews the parent task.
 
+In the Qt client, enter the coordination service key in **任务**, select a member or temporary subagent in **团队**, and choose **查看当前任务…** to inspect its task and evidence. A child awaiting review shows its creator and parent task in the task detail.
+
 ## Codex and OpenCode workers
 
 Start the worker as described in the [README](../README.md#run-a-local-team). On its first pass, the member can submit evidence directly or request up to four subtasks. When it requests subtasks, the worker runs them concurrently using the same configured runtime and workspace. The member gets a second invocation with the returned evidence and can accept or discard each result. The worker submits the member's final evidence after applying those decisions. An invalid review causes the worker to cancel unfinished children and submit the parent result as failed. This path supports one round of delegation per parent attempt.
