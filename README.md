@@ -139,4 +139,6 @@ To run a worker on a paired computer, provide these settings in its process envi
 
 On Windows, an installed OpenCode desktop client can provide `opencode-cli.exe`. Point `AGENTS_PC_TEAM_RUNTIME_BIN` to that executable and use its configured model provider. See [Customer intake](docs/customer-intake.md) for submitting requests and publishing accepted results.
 
+Codex and OpenCode workers can delegate work to [temporary subagents](docs/temporary-subagents.md) on the same device and review their evidence before submitting the parent task.
+
 Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build a self-contained Windows client ZIP. The coordination service and worker run from this repository.
