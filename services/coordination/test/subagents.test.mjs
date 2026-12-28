@@ -3,6 +3,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 
 import { deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
@@ -123,4 +124,61 @@ test('fixed members create, inspect, and review subagents within one parent atte
     task_id: parent.task_id, decision: 'accept', evidence_id: verification.assignment.evidence_id,
   });
   assert.equal(done.assignment.state, 'accepted');
+
+  const { assignment: delegatedParent } = await owner('/team/tasks/assign', {
+    request_id: 'delegated-parent', agent_id: 'member', title: 'Independent arithmetic checks', runtime: 'codex',
+  });
+  const subtaskSpecs = [
+    { name: 'Multiply', title: 'Multiply six by seven', brief: 'Find the product', acceptance: 'Explain the product' },
+    { name: 'Add', title: 'Add six sevens', brief: 'Find the sum', acceptance: 'Explain the sum' },
+  ];
+  const memberResult = (result) => ({ outcome: 'pass', evidence: JSON.stringify({ result: JSON.stringify(result) }) });
+  const activeChildren = [];
+  const bothStarted = Promise.withResolvers();
+  const delegated = await runAssignedTask({ request: memberApi, runtime: 'codex', delegate: true,
+    execute: async ({ assignment, instructions }) => {
+      if (assignment.parent_task_id) {
+        activeChildren.push(assignment.task_id);
+        if (activeChildren.length === 2) bothStarted.resolve();
+        await Promise.race([bothStarted.promise, delay(3000, undefined, { ref: false })]);
+        assert.equal(activeChildren.length, 2);
+        return { outcome: 'pass', evidence: `${assignment.task.title} equals 42.` };
+      }
+      assert.equal(assignment.task_id, delegatedParent.task_id);
+      if (activeChildren.length === 0) {
+        assert.match(instructions, /you may delegate once/);
+        return memberResult({ delegate: subtaskSpecs });
+      }
+      assert.match(instructions, /equals 42/);
+      return memberResult({ reviews: activeChildren.map((task_id, index) => ({
+        task_id, decision: index === 0 ? 'accept' : 'cancel', note: index === 0 ? 'Correct calculation' : 'Duplicate check',
+      })), outcome: 'pass', evidence: 'Verified 42 from the independent calculations.' });
+    },
+  });
+  assert.equal(delegated.state, 'review');
+  assert.equal(service.board.getTask(activeChildren[0]).lifecycle, 'done');
+  assert.equal(service.board.getTask(activeChildren[1]).lifecycle, 'canceled');
+  const parentDetails = await owner(`/team/tasks/detail?task_id=${delegatedParent.task_id}`);
+  assert.equal(parentDetails.evidence.actor, 'member');
+  assert.match(parentDetails.evidence.content, /Verified 42/);
+
+  const { assignment: invalidReview } = await owner('/team/tasks/assign', {
+    request_id: 'invalid-review', agent_id: 'member', title: 'Invalid review cleanup', runtime: 'codex',
+  });
+  let invalidChildId;
+  const failure = await runAssignedTask({ request: memberApi, runtime: 'codex', delegate: true,
+    execute: async ({ assignment, instructions }) => {
+      if (assignment.parent_task_id) {
+        invalidChildId = assignment.task_id;
+        return { outcome: 'pass', evidence: 'A valid child result.' };
+      }
+      if (invalidChildId) return memberResult({ reviews: [] });
+      assert.match(instructions, /you may delegate once/);
+      return memberResult({ delegate: subtaskSpecs.slice(0, 1) });
+    },
+  });
+  assert.equal(failure.state, 'review');
+  assert.equal(failure.task_id, invalidReview.task_id);
+  assert.equal(service.board.getTask(invalidChildId).lifecycle, 'canceled');
+  assert.equal((await owner(`/team/tasks/detail?task_id=${invalidReview.task_id}`)).evidence.outcome, 'fail');
 });

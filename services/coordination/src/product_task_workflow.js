@@ -323,11 +323,13 @@ export function createProductTaskWorkflow({ board, directory }) {
   }
 
   function cancelSubagent(identity, body) {
+    const reason = body.note == null ? 'Creating member canceled the subagent task'
+      : assertNonEmptyString(body.note, 'note', 2000);
     return board.tx(() => {
       const { row, parent } = ownedChild(identity, body);
       const task = board.getTaskView(row.task_id);
       if (task.lifecycle !== 'canceled') {
-        board.cancelTask(row.task_id, parent.agent_id, 'Creating member canceled the subagent task');
+        board.cancelTask(row.task_id, parent.agent_id, reason);
       }
       return { assignment: view(row) };
     });

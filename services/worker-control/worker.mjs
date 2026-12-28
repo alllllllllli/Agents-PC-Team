@@ -5,6 +5,8 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
+import { runMemberWithSubagents } from './subagent-runner.mjs';
+
 const runtimeNames = new Set(['codex', 'opencode']);
 const MAX_OUTPUT_BYTES = 28_000;
 
@@ -37,11 +39,12 @@ export function deviceApi(endpoint, token) {
   };
 }
 
-export function runLocalRuntime({ assignment, executable, workspace, signal }) {
+export function runLocalRuntime({ assignment, executable, workspace, signal, instructions }) {
   const { task, runtime, review_note: reviewNote } = assignment;
   const prompt = [task.title, task.brief, `Acceptance criteria: ${task.acceptance}`,
     reviewNote ? `Requested changes: ${reviewNote}` : '',
-    'Report what you actually did, what you verified, and any remaining failures.'].filter(Boolean).join('\n\n');
+    'Report what you actually did, what you verified, and any remaining failures.',
+    instructions].filter(Boolean).join('\n\n');
   const args = runtime === 'codex'
     ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '-']
     : ['run', '--format', 'json', '--', prompt];
@@ -81,16 +84,21 @@ export function runLocalRuntime({ assignment, executable, workspace, signal }) {
   });
 }
 
-export async function runAssignedTask({ request, runtime, execute, onWarning = console.warn }) {
+export async function runAssignedTask({ request, runtime, execute, delegate = false, onWarning = console.warn }) {
   await request('/devices/heartbeat', {});
   const { assignments } = await request('/worker/tasks');
   const candidate = assignments.find((item) => item.runtime === runtime);
   if (!candidate) return null;
+  return runTask({ request, candidate, execute, delegate, onWarning });
+}
+
+async function runTask({ request, candidate, execute, delegate, onWarning, parentSignal }) {
   const claim = await request('/worker/tasks/claim', { task_id: candidate.task_id });
   const action = { task_id: candidate.task_id, attempt: claim.attempt };
   const presence = candidate.parent_task_id
     ? {} : { agent_id: candidate.agent_id, status: 'working', current_task_id: candidate.task_id };
   const execution = new AbortController();
+  const signal = parentSignal ? AbortSignal.any([execution.signal, parentSignal]) : execution.signal;
   const renewals = new AbortController();
   const stayOnline = async () => {
     try {
@@ -108,13 +116,19 @@ export async function runAssignedTask({ request, runtime, execute, onWarning = c
     await request('/devices/heartbeat', presence);
     let result;
     try {
-      result = await execute({ assignment: claim.assignment, signal: execution.signal });
+      const input = { assignment: claim.assignment, signal };
+      result = delegate && !claim.assignment.parent_task_id
+        ? await runMemberWithSubagents({
+          ...input, request, attempt: claim.attempt, execute,
+          runChild: (child, parentSignal) => runTask({ request, candidate: child, execute, onWarning, parentSignal }),
+        })
+        : await execute(input);
     } catch (error) {
-      if (execution.signal.aborted) throw execution.signal.reason;
+      signal.throwIfAborted();
       const failure = String(error?.code ?? error?.name ?? 'runtime failure');
       result = { outcome: 'fail', note: 'The configured runtime failed to execute.', evidence: failure };
     }
-    execution.signal.throwIfAborted();
+    signal.throwIfAborted();
     for (let attempt = 0; ; attempt++) {
       try {
         return (await request('/worker/tasks/submit', { ...action, ...result })).assignment;
@@ -124,6 +138,7 @@ export async function runAssignedTask({ request, runtime, execute, onWarning = c
       }
     }
   } finally {
+    execution.abort();
     renewals.abort();
     await renewal;
     if (!candidate.parent_task_id) {
@@ -145,7 +160,7 @@ async function main(env) {
   const once = process.argv.includes('--once');
   do {
     try {
-      const result = await runAssignedTask({ request, runtime, execute: (input) => runLocalRuntime({
+      const result = await runAssignedTask({ request, runtime, delegate: true, execute: (input) => runLocalRuntime({
         ...input, executable, workspace, signal: AbortSignal.any([input.signal, AbortSignal.timeout(900_000)]),
       }) });
       if (result) console.log(`Submitted task ${result.task_id} for review.`);
