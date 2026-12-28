@@ -47,7 +47,7 @@ packages/
 docs/
 ```
 
-The native Qt client pairs devices, updates presence, and shows the live team roster and task board. The Windows client discovers session indexes from OpenCode, Codex, DeepSeek Harness, and WorkBuddy. Its durable local cache tracks uploads and downloads account-scoped changes. The coordination service supports assignment, worker execution, and evidence review. The Codex worker path has been verified against the local service with a real CLI execution. See the [roadmap](docs/roadmap.md) for the remaining Windows and Android acceptance work.
+The native Qt client pairs devices, updates presence, and shows the live team roster and task board. The Windows client discovers session indexes from OpenCode, Codex, DeepSeek Harness, and WorkBuddy. Its durable local cache tracks uploads and downloads account-scoped changes. The coordination service supports assignment, worker execution, and evidence review. Both Codex and OpenCode have completed the worker workflow against the local coordination service using their installed CLIs. See the [roadmap](docs/roadmap.md) for the remaining Windows and Android acceptance work.
 
 ## Design principles
 
@@ -136,5 +136,7 @@ To run a worker on a paired computer, provide these settings in its process envi
 | `AGENTS_PC_TEAM_WORKER_RUNTIME` | `codex` or `opencode` |
 | `AGENTS_PC_TEAM_RUNTIME_BIN` | Path to the authenticated runtime executable |
 | `AGENTS_PC_TEAM_WORKSPACE` | Absolute path to the directory the runtime uses |
+
+On Windows, an installed OpenCode desktop client can provide `opencode-cli.exe`. Point `AGENTS_PC_TEAM_RUNTIME_BIN` to that executable and use its configured model provider. See [Customer intake](docs/customer-intake.md) for submitting requests and publishing accepted results.
 
 Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build a self-contained Windows client ZIP. The coordination service and worker run from this repository.

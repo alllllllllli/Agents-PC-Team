@@ -26,7 +26,7 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 
 ## Milestone 3: Durable control plane and worker path
 
-- The service assigns work to a paired device, fences worker attempts with a lease, and supports evidence submission, return, and acceptance. A local Windows run used the actual Codex CLI through the worker and accepted the resulting evidence. OpenCode CLI execution remains to be verified.
+- The service assigns work to a paired device, fences worker attempts with a lease, and supports evidence submission, return, and acceptance. Local Windows runs verified this workflow with the actual Codex and OpenCode CLIs. The OpenCode run also linked the task to a customer request and published the accepted result through the customer API.
 - Adapt product agent/device/task contracts to the imported coordination service and persist account/device ownership.
 - Show agent, device, task, lease, and result state in the team view.
 - Verify acceptance with recorded evidence.
