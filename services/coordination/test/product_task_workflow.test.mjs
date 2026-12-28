@@ -77,6 +77,7 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   await server.close();
   server = await start();
   const renewedWorkerApi = deviceApi(endpoint(), worker.token);
+  assert.deepEqual((await renewedWorkerApi('/worker/tasks')).assignments.map((item) => item.task_id), [taskId]);
   const claim = await renewedWorkerApi('/worker/tasks/claim', { task_id: taskId });
   assert.equal(claim.assignment.review_note, 'Recompute.');
   await assert.rejects(renewedWorkerApi('/worker/tasks/claim', { task_id: taskId }), { status: 409 });

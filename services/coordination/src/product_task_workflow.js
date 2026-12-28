@@ -204,7 +204,9 @@ export function createProductTaskRoutes({ board, directory }) {
     return assignmentsForDevice.all(identity.deviceId)
       .filter((item) => allowedAgents.has(item.agent_id))
       .map(view)
-      .filter(({ task }) => taskReady(tasks, task) && (task.lease_until === null || task.lease_until <= now));
+      .filter(({ state, agent_id: agentId, task }) => taskReady(tasks, task)
+        && (task.lease_until === null || task.lease_until <= now
+          || (state === 'assigned' && task.lease_owner === agentId)));
   }
 
   return {
