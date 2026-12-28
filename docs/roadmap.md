@@ -15,13 +15,13 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 
 - Compare the proposed identity, device, task, lease, event, and evidence fields with current upstream source models.
 - Resolve conflicts with explicit migration decisions.
-- Verify Windows read-only adapters for OpenCode and WorkBuddy session metadata. Android-specific session locations and on-device QSQLITE access remain to be verified.
+- Verify Android session discovery for the four supported sources. Windows reads OpenCode and WorkBuddy metadata through read-only SQLite connections, and the Android emulator has persisted the remote session index and cursor through QSQLITE.
 - The service supports one owner, paired devices, and preconfigured device tokens. Cover device revocation and credential recovery in the deployment check.
 - Finish versioned snapshot encoding for session-source status. Read session IDs, source status, and timestamps, and keep database paths and session content out of the shared contract.
 - Keep the tested sync cursors, tombstones, and account ownership behavior behind that identity boundary.
 - Sync session ID, source, stable device ID, revision hint, size, and update time. Keep local paths and conversation contents on their source devices.
 - Verify that Windows and Android clients signed into one account see both devices' session indexes and that another account sees neither.
-- Client-side paged `GET /session-index/changes` support is implemented with account-isolated SQLite caching, cursor checks, and deletion markers. Verify same-account Windows/Android visibility after Android session discovery and the product identity flow are available.
+- Client-side paged `GET /session-index/changes` support is implemented with account-isolated SQLite caching, cursor checks, and deletion markers. The Android emulator retrieved a test Windows device's index after pairing. Real Android source discovery and bidirectional sync remain open.
 - A repeatable local service smoke test verifies health, registered device authentication, index upload, same-account cross-device retrieval, and isolation of a second account. Run `npm run smoke` from `services/coordination`.
 
 ## Milestone 3: Durable control plane and worker path
@@ -33,19 +33,20 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 - Persist task state and event history across server restart and worker reconnect.
 - Document a local development and end-to-end verification path.
 
-Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and an Android ARM64 Debug APK have been built. Android app runtime and real-device sync remain open. [Qt for Android](https://doc.qt.io/qt-6/android.html)
+Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and an Android ARM64 Debug APK have been built. The APK ran on an Android 14 emulator. Physical Android acceptance remains open.
 
 ## Milestone 4: Qt team client and multi-device operation
 
 - Connect the mobile client to the shared team and task contracts.
 - Extend the task client to product team identity and device ownership after the account and pairing boundary is available.
-- Pairing and roster presence were verified in the native Windows UI against the local service. Validate the same flows on Android.
+- Pairing and roster presence were verified in the Windows native UI and Android emulator. Windows also restored its paired device after a restart.
+- The Windows task detail can reassign a task after the old worker's lease expires. The same task moves to the new device queue.
 - Exercise disconnect, reconnect, lease expiry, retry, and reassignment behavior.
 - Present a customer-service chat entry, a lead-agent task view, and a team graph with member ancestry, device, task, and presence.
 
 ## Milestone 5: Runtime adapters, temporary subagents, and shared memory
 
-- Support bounded subagent tasks with parent-child lineage and inherited context references.
+- Temporary subagents have bounded execution leases and parent-child lineage. A fixed member can dispatch them, review their evidence, and submit its parent result to the lead. The local OpenCode worker has completed that flow. See [Temporary subagents](temporary-subagents.md).
 - Connect shared-memory references through the memory boundary.
 - Display subagent ownership and progress in the same team view.
 - Add Codex, OpenCode, DeepSeek Harness, and WorkBuddy source adapters as their local or supported APIs are confirmed.
