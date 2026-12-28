@@ -39,6 +39,14 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   }
   const worker = await pair('Member PC');
   const other = await pair('Other PC');
+  const customer = await pair('Customer Android');
+  const customerHeaders = { 'x-team-device-token': customer.token };
+  const intake = { request_id: 'customer-arithmetic', message: 'Please calculate 6 times 7.' };
+  const customerDetail = `/customer/requests/detail?request_id=${intake.request_id}`;
+  await call(customerDetail, undefined, customerHeaders, 404);
+  await call('/customer/requests', intake, {}, 401);
+  assert.equal((await call('/customer/requests', intake, customerHeaders)).request.status, 'received');
+  await call('/team/requests', undefined, customerHeaders, 401);
   const lead = { agent_id: 'lead', name: 'Lead', role: 'lead' };
   const workAgent = { agent_id: 'member', name: 'Member', role: 'member', parent_agent_id: 'lead', device_id: worker.device_id };
   await call('/team/agents/upsert', lead);
@@ -49,6 +57,10 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   assert.deepEqual((await call('/team/tasks/assign', spec)).assignment, assignment);
   await call('/team/tasks/assign', { ...spec, title: 'Another title' }, undefined, 409);
   const taskId = assignment.task_id;
+  await call('/team/requests/link', { request_id: intake.request_id, task_id: taskId });
+  const relay = { request_id: intake.request_id, message: 'The result is 42.' };
+  await call('/team/requests/relay', relay, undefined, 409);
+  assert.equal((await call(customerDetail, undefined, customerHeaders)).request.result, null);
   const { assignment: dependent } = await call('/team/tasks/assign', {
     ...spec, request_id: 'dependent-task', blocked_by: [taskId],
   });
@@ -96,6 +108,12 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   assert.equal(accepted.assignment.state, 'accepted');
   assert.equal(accepted.assignment.task.lifecycle, 'done');
   assert.deepEqual(await call('/team/tasks/review', decision), accepted);
+  await call('/team/requests/relay', relay, customerHeaders, 401);
+  await call('/team/requests/relay', relay);
+  const customerResult = (await call(customerDetail, undefined, customerHeaders)).request;
+  assert.equal(customerResult.status, 'completed');
+  assert.equal(customerResult.result, relay.message);
+  assert.equal(customerResult.task_id, undefined);
   assert.equal((await call(`/task/evidence?taskId=${taskId}`)).evidence.length, 2);
   assert.deepEqual((await renewedWorkerApi('/worker/tasks')).assignments.map((item) => item.task_id), [dependent.task_id]);
   await call('/team/agents/upsert', {
