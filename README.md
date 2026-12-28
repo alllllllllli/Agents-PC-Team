@@ -39,13 +39,15 @@ apps/
   client/              Shared Windows and Android C++/Qt Widgets application
 services/
   coordination/        Task dispatch, handoff, leases, and acceptance
+  worker-control/      Device worker for assigned Codex and OpenCode tasks
+  connectivity/        Sakura FRP administration and HTTPS endpoint probe
 packages/
   contracts/           Shared agent, device, task, and event schemas
   core/                Platform-neutral C++ behavior and local session catalog
 docs/
 ```
 
-The current implementation includes shared team contracts, a C++ local session catalog, account/device-owned snapshot conversion, a durable HTTP coordination service, a tested account-scoped session-index store, preconfigured device-token authentication, and a native C++ client. The Windows client reads OpenCode and WorkBuddy session metadata through read-only SQLite connections, while Codex and DeepSeek Harness indexes use the existing metadata scanner. The session page uploads durable idempotent batches and applies paged remote index changes to an account-scoped local SQLite cache. Task cards open a detail view with the acceptance criteria, dependency readiness, lease state, and evidence records from the coordination service. Device credentials are entered for the current process and are not persisted. The team roster remains local preview data because no roster endpoint exists yet. Interactive device enrollment and pairing, an Android local-session adapter, a device worker service, and product runtime adapters remain in progress. The shared Android UI target has been cross-compiled and packaged as an ARM64 debug APK, and installation on the Android emulator succeeded. Launch and runtime behavior remain unverified because the emulator's package and activity services became unavailable during the launch check.
+The native Qt client pairs devices, updates presence, and shows the live team roster and task board. The Windows client discovers session indexes from OpenCode, Codex, DeepSeek Harness, and WorkBuddy. Its durable local cache tracks uploads and downloads account-scoped changes. The coordination service supports assignment, worker execution, and evidence review. The Codex worker path has been verified against the local service with a real CLI execution. See the [roadmap](docs/roadmap.md) for the remaining Windows and Android acceptance work.
 
 ## Design principles
 
@@ -64,9 +66,9 @@ The shared team contracts and read-only session index scanner build with MSVC an
 ./tools/build-core.ps1
 ```
 
-The scanner currently discovers DeepSeek Harness session index JSON files and Codex rollout JSONL files. Snapshot conversion adds account and stable device identifiers, and omits local paths and transcript content. The Qt Windows client also has read-only OpenCode and WorkBuddy SQLite metadata adapters. The client uploads changed index metadata with an idempotent local outbox and downloads account-scoped pages into a local cache. The service supports account-scoped upload and paged change routes and can authenticate preconfigured device tokens using `AGENTS_PC_TEAM_DEVICE_CREDENTIALS`. Interactive pairing and Android local-session discovery are not implemented.
+Session index synchronization sends source, device, session, and revision metadata. Titles, local paths, and transcripts stay on the source device. The service accepts paired tokens and credentials preconfigured with AGENTS_PC_TEAM_DEVICE_CREDENTIALS.
 
-The client uses Qt Widgets and C++ for the shared Windows and Android UI. Qt 6.12.1 is installed at `F:\Qt\6.12.1` with the MSVC 2022 x64 and Android arm64-v8a kits. Android SDK platforms 34 and 36, NDK 27.2.12479018, and JDK 21 are installed. The Windows Debug build passes all three CTest targets. The latest coordination service run reports 339 passing tests, one skipped, and no failures. The Android ARM64 Debug APK builds and installs on the Android emulator. Launch and runtime behavior are not yet verified because its package and activity services became unavailable during the launch check. [Qt for Android](https://doc.qt.io/qt-6/android.html)
+Build the client with Qt 6.12.1. The presets use the MSVC 2022 x64 kit on Windows and the Android arm64-v8a kit, NDK 27.2.12479018, and JDK 21 for Android. [Qt for Android](https://doc.qt.io/qt-6/android.html)
 
 Run a local coordination-service integration check with `npm run smoke` from `services/coordination`. The smoke test starts the product service on loopback with temporary credentials and storage, checks health, synchronizes a Windows-device session index, reads it from a second device on the same account, verifies account isolation, and removes its temporary state.
 
@@ -81,10 +83,33 @@ $cmake = 'F:\tools\cmake\4.5.2\bin\cmake.exe'
 
 & $cmake --preset windows-debug
 & $cmake --build --preset windows-debug --parallel 4
-& $cmake --test-preset windows-debug
+& (Join-Path (Split-Path -Parent $cmake) 'ctest.exe') --preset windows-debug
 
 & $cmake --preset android-arm64-debug
 & $cmake --build --preset android-arm64-debug --parallel 4
 ```
 
 The preset definitions live in [CMakePresets.json](CMakePresets.json). The Android Debug APK is written to `build/android-arm64-debug/apps/client/android-build/build/outputs/apk/debug/android-build-debug.apk`. If Gradle's distribution download times out on a new machine, change the generated wrapper's `distributionUrl` to a reachable Gradle mirror and keep its `distributionSha256Sum` intact. The task page keeps the service URL in application settings and holds the read token in memory for the current process.
+
+## Run a local team
+
+Start the coordination service with Node.js 22.5 or later and an owner token of at least 32 bytes. In PowerShell 7, use a masked prompt to enter the token.
+
+```powershell
+$env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInput
+npm --prefix services/coordination start
+```
+
+The default endpoint is `http://127.0.0.1:13090`. Use the [connectivity guide](docs/connectivity.md) when the client and service run on different devices.
+
+To run a worker on a paired computer, provide these settings in its process environment and run `node services/worker-control/worker.mjs`. Add `--once` for a single poll.
+
+| Setting | Value |
+| --- | --- |
+| `AGENTS_PC_TEAM_ENDPOINT` | The coordination origin, using HTTPS or HTTP on loopback |
+| `AGENTS_PC_TEAM_DEVICE_TOKEN` | The paired worker's device token |
+| `AGENTS_PC_TEAM_WORKER_RUNTIME` | `codex` or `opencode` |
+| `AGENTS_PC_TEAM_RUNTIME_BIN` | Path to the authenticated runtime executable |
+| `AGENTS_PC_TEAM_WORKSPACE` | Absolute path to the directory the runtime uses |
+
+Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build a self-contained Windows client ZIP. The coordination service and worker run from this repository.

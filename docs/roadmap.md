@@ -4,7 +4,7 @@ The roadmap turns the product into working end-to-end slices. Each stage include
 
 ## Milestone 1: Product architecture and C++ baseline
 
-Status: shared C++ contracts, metadata-only discovery for four Windows session sources, a Qt Widgets client, and the imported durable task coordination service are present. The coordination service `/health` response identifies the product service as `Agents-PC Team coordination`. The Qt task page reads `GET /task/list`, opens per-task details from `GET /task/get` and `GET /task/evidence`, and supports creating and claiming tasks through the service. Task creation persists an idempotency request ID in QSettings so retries after an uncertain response reuse the same request. The detail view shows acceptance criteria, dependency readiness, lease state, and evidence admissibility and references. The Windows client reads OpenCode and WorkBuddy through read-only SQLite connections and scans Codex and DeepSeek Harness metadata. It creates durable idempotent session-index upload batches and applies paged account-scoped index changes to a local SQLite cache. The device token remains in process memory. The product scope is one owner account connecting the owner's Windows and Android devices. Device tokens can be preconfigured by deployment, while interactive device enrollment and pairing remain unimplemented. The team roster remains local preview data. The Windows Debug build passes all three CTest targets. The latest coordination service test run reports 339 passing tests, one skipped, and no failures. The shared Android ARM64 target builds and packages a Debug APK. APK installation and runtime behavior have not been verified, and Android local-session discovery remains outstanding.
+The Windows Qt client and coordination service run locally. The client pairs devices, shows the live roster and presence, reads four Windows session sources, and synchronizes their indexes. Debug CTest passed 3/3. The service suite passed 344 tests with one skipped, and the session sync smoke test passed.
 
 - Define the lead-agent organization and customer request flow.
 - Define product component boundaries and the shared identity and task model.
@@ -16,7 +16,7 @@ Status: shared C++ contracts, metadata-only discovery for four Windows session s
 - Compare the proposed identity, device, task, lease, event, and evidence fields with current upstream source models.
 - Resolve conflicts with explicit migration decisions.
 - Verify Windows read-only adapters for OpenCode and WorkBuddy session metadata. Android-specific session locations and on-device QSQLITE access remain to be verified.
-- The account scope is one owner account connecting the owner's Windows and Android devices. The service supports deployment-preconfigured device-token authentication, and the Windows client uploads session-index batches. Interactive device enrollment and pairing remain unimplemented.
+- The service supports one owner, paired devices, and preconfigured device tokens. Cover device revocation and credential recovery in the deployment check.
 - Finish versioned snapshot encoding for session-source status. Read session IDs, source status, and timestamps, and keep database paths and session content out of the shared contract.
 - Keep the tested sync cursors, tombstones, and account ownership behavior behind that identity boundary.
 - Sync session ID, source, stable device ID, revision hint, size, and update time. Keep local paths and conversation contents on their source devices.
@@ -26,20 +26,20 @@ Status: shared C++ contracts, metadata-only discovery for four Windows session s
 
 ## Milestone 3: Durable control plane and worker path
 
-- Integrate one lead-agent assignment path through the control plane, coordination service, and a worker runtime.
+- The service assigns work to a paired device, fences worker attempts with a lease, and supports evidence submission, return, and acceptance. A local Windows run used the actual Codex CLI through the worker and accepted the resulting evidence. OpenCode CLI execution remains to be verified.
 - Adapt product agent/device/task contracts to the imported coordination service and persist account/device ownership.
 - Show agent, device, task, lease, and result state in the team view.
 - Verify acceptance with recorded evidence.
 - Persist task state and event history across server restart and worker reconnect.
 - Document a local development and end-to-end verification path.
 
-The selected client direction is Qt Widgets with C++ for Windows and Android. Qt 6.12.1 is installed with the MSVC 2022 x64 and Android arm64-v8a kits. Android SDK platforms 34 and 36, NDK 27.2.12479018, and JDK 21 are present. The Windows client configuration, Debug build, and all three CTest targets pass. The Android ARM64 Debug APK builds successfully. Installation and runtime behavior are not yet verified. The client target stays optional in the core build. [Qt for Android](https://doc.qt.io/qt-6/android.html)
+Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and an Android ARM64 Debug APK have been built. Android app runtime and real-device sync remain open. [Qt for Android](https://doc.qt.io/qt-6/android.html)
 
 ## Milestone 4: Qt team client and multi-device operation
 
 - Connect the mobile client to the shared team and task contracts.
 - Extend the task client to product team identity and device ownership after the account and pairing boundary is available.
-- Support pairing and presence for multiple devices.
+- Pairing and roster presence were verified in the native Windows UI against the local service. Validate the same flows on Android.
 - Exercise disconnect, reconnect, lease expiry, retry, and reassignment behavior.
 - Present a customer-service chat entry, a lead-agent task view, and a team graph with member ancestry, device, task, and presence.
 
@@ -55,8 +55,8 @@ The selected client direction is Qt Widgets with C++ for Windows and Android. Qt
 - Finish module-level migration and remove duplicate representations where compatibility permits.
 - Verify installation, configuration, upgrade, security, and recovery paths.
 - Publish a product-level quick start and contribution guide.
-- Integrate Sakura FRP account and tunnel management behind a transport interface, keeping credentials out of logs and repository configuration.
-- Add the product server's endpoint configuration and device-level health checks over the selected tunnel.
+- Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. Local tests and the coordination service behind a local HTTPS proxy passed. Verify a live Sakura endpoint from Windows and Android.
+- Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
 
 ## Completion criteria for implementation milestones
 
