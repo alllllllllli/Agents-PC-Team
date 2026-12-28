@@ -63,8 +63,28 @@ $detail.request
 
 The returned request has status `completed` and its `result` contains the published reply. While work is assigned or accepted and awaiting publication, the customer sees `in_progress` and an empty result. Task evidence and review notes are available through the owner task routes.
 
+## Run the customer service and lead agents
+
+Use the coordinator to advance a specific customer request. Set up a lead, a paired fixed member, and a running device worker first. From the repository root, configure the service origin, owner token, and the member IDs and runtimes available for assignment. The coordinator uses an authenticated Codex or OpenCode CLI to make its own decisions. It keeps the owner token in the coordinator process and starts the CLI without the `AGENTS_PC_TEAM_` environment variables.
+
+```powershell
+$env:AGENTS_PC_TEAM_ENDPOINT = 'http://127.0.0.1:13090'
+$env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInput
+$env:AGENTS_PC_TEAM_RUNTIME_BIN = (Get-Command codex.exe).Source
+$env:AGENTS_PC_TEAM_MEMBER_RUNTIMES = '{"desktop-member":"codex"}'
+node services/worker-control/coordinate.mjs $requestId
+```
+
+The default decision runtime is Codex. To use OpenCode, set `AGENTS_PC_TEAM_COORDINATOR_RUNTIME` to `opencode` and point `AGENTS_PC_TEAM_RUNTIME_BIN` to the authenticated `opencode-cli.exe`. Decisions run in a temporary directory. OpenCode uses a standalone archived session and a deny-all tool permission setting.
+
+The coordinator gives the customer request and its clarification history to the configured model. If a question is needed, the customer can answer on any paired device. Run the command again after that answer. For a ready request, the lead prepares a task and dispatches it to an online, idle member from the configured map. `awaiting_member` means no such member is available. `deferred` means the lead could not assign the request to the available runtimes.
+
+Run the command after a worker has submitted evidence to have the lead review it. The coordinator can return it once with a reason. Later returns or review of large evidence remain available in Qt. Acceptance enables customer service to draft and publish the reply from the accepted evidence. A rerun after an interrupted reply resumes from the accepted result. A completed request is skipped. The manual operations above can be used at any point.
+
 ## Verify locally
 
-From `services/coordination`, run `node --test test/customer_intake.test.mjs test/product_task_workflow.test.mjs`. The tests use temporary SQLite storage and paired device identities, check restart and retry behavior, and verify that only an explicitly published reply appears in the customer view.
+From `services/coordination`, run `node --test test/customer_intake.test.mjs test/product_task_workflow.test.mjs test/automated_coordination.test.mjs`. The tests use temporary SQLite storage and paired device identities. A test decision runtime exercises the live coordination routes, stale-state checks, evidence review, and recovery before reply publication.
+
+A Windows integration run with OpenCode 2.6.7 and the local service verified the CLI flow with separate paired customer and worker identities. The coordinator asked for the missing second factor, assigned a task after the customer answered, reviewed the worker's evidence, and sent the customer the result `42`. Rerunning the command kept the completed request and reply. The Codex decision runtime awaits a run with an authenticated CLI.
 
 On revision `72329dd`, the native ARM64 Debug client on an Android 14 emulator paired with a local coordination service and submitted `Calculate 6 times 7.`. An authenticated Windows test fixture used the service APIs to claim the linked task and submit synthetic evidence. The owner API accepted the evidence and published `The result is 42.`. After a refresh, the Android customer view displayed **已收到结果** and the published reply. This run used API fixtures for Windows execution and owner review. Acceptance with the Windows GUI and a real CLI worker remains pending.
