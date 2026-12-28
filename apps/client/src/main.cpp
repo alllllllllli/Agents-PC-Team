@@ -1,3 +1,4 @@
+#include "customer_page.hpp"
 #include "local_sessions.hpp"
 #include "session_index_sync.hpp"
 
@@ -190,10 +191,8 @@ public:
         add_page_navigation(navigation_layout, "会话", 3);
         navigation_layout->addStretch();
 
-        pages_->addWidget(make_page(
-            "客服",
-            "客服入口已就位",
-            "团队服务连接后，需求沟通、进度和待你决定的事项会显示在这里。"));
+        customer_page_ = new CustomerPage(*network_, pages_);
+        pages_->addWidget(customer_page_);
         // The team page shares the network endpoint with the tasks page.
         auto* tasks_page = make_tasks_page();
         pages_->addWidget(make_team_page());
@@ -244,29 +243,35 @@ public:
             clear_team_roster();
             team_state_->setText(token.trimmed().isEmpty()
                 ? "配对此设备，或在“会话”页输入已有设备凭证。" : "设备凭证已更新，等待刷新团队名册。");
+            update_customer_connection();
         });
+        connect(session_account_input_, &QLineEdit::editingFinished, this, [this] { update_customer_connection(); });
         connect(token_input_, &QLineEdit::textChanged, this, [this](const QString& token) {
             owner_credential_endpoint_ = token.trimmed().isEmpty() ? QUrl{} : device_service_url(endpoint_input_->text());
             clear_task_cards();
             set_task_state("服务密钥已更新，请刷新任务。", false);
+            update_customer_connection();
         });
         connect(endpoint_input_, &QLineEdit::textChanged, this, [this] {
             clear_team_roster();
             clear_task_cards();
             set_task_state("服务地址已更新，请刷新任务。", false);
             team_state_->setText("更新服务地址后请刷新名册，或为新服务配对设备。");
+            update_customer_connection();
         });
         auto* team_timer = new QTimer(this);
         team_timer->setInterval(20000);
         connect(team_timer, &QTimer::timeout, this, [this] { refresh_team_roster(false); });
         team_timer->start();
         set_task_state("填写协调服务地址后刷新任务。派发和验收需要拥有者写密钥。", false);
+        update_customer_connection();
     }
 
 private:
     void update_responsive_layout() {
         if (navigation_ == nullptr || mobile_page_selector_ == nullptr || root_layout_ == nullptr) return;
         const bool compact = width() < 760;
+        customer_page_->set_compact(compact);
         navigation_->setVisible(!compact);
         mobile_page_selector_->setVisible(compact);
         root_layout_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
@@ -301,6 +306,7 @@ private:
         for (std::size_t i = 0; i < navigation_buttons_.size(); ++i) {
             navigation_buttons_[i]->setChecked(static_cast<int>(i) == index);
         }
+        if (index == 0) customer_page_->refresh();
         if (index == 1) refresh_team_roster(true);
         if (index == 2) load_tasks();
         if (index == 3) load_local_sessions();
@@ -324,26 +330,11 @@ private:
         update_responsive_layout();
     }
 
-    QWidget* make_page(const QString& title, const QString& heading, const QString& detail) {
-        auto* page = new QFrame(this);
-        page->setObjectName("page");
-        auto* layout = new QVBoxLayout(page);
-        layout->setContentsMargins(28, 28, 28, 28);
-        layout->setSpacing(12);
-
-        auto* page_title = new QLabel(title, page);
-        page_title->setObjectName("pageTitle");
-        auto* message = new QLabel(heading, page);
-        auto* description = new QLabel(detail, page);
-        description->setObjectName("muted");
-        description->setWordWrap(true);
-
-        layout->addWidget(page_title);
-        layout->addSpacing(16);
-        layout->addWidget(message);
-        layout->addWidget(description);
-        layout->addStretch();
-        return page;
+    void update_customer_connection() {
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        const auto device_token = endpoint == credential_endpoint_ ? session_token_input_->text().trimmed().toUtf8() : QByteArray{};
+        const auto owner_token = endpoint == owner_credential_endpoint_ ? token_input_->text().trimmed().toUtf8() : QByteArray{};
+        customer_page_->set_connection(endpoint, session_account_input_->text().trimmed(), device_token, owner_token);
     }
 
     QWidget* make_team_page() {
@@ -471,6 +462,7 @@ private:
             session_device_input_->setText(device_id);
             session_token_input_->setText(token);
             credential_endpoint_ = endpoint;
+            update_customer_connection();
             QSettings settings;
             settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
             settings.setValue("sessionIndex/accountId", account_id);
@@ -1846,6 +1838,7 @@ private:
     QLabel* task_state_{};
     QVBoxLayout* task_cards_layout_{};
     QLabel* service_status_{};
+    CustomerPage* customer_page_{};
     QStackedWidget* pages_{};
     std::array<QPushButton*, 4> navigation_buttons_{};
     QLabel* session_state_{};
