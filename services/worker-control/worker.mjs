@@ -44,7 +44,7 @@ export function runLocalRuntime({ assignment, executable, workspace, signal }) {
     'Report what you actually did, what you verified, and any remaining failures.'].filter(Boolean).join('\n\n');
   const args = runtime === 'codex'
     ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '-']
-    : ['run', '--format', 'json', '--dir', workspace, '--', prompt];
+    : ['run', '--format', 'json', '--', prompt];
   return new Promise((resolve, reject) => {
     // Local runtime authentication can come from its normal environment or profile.
     const env = Object.fromEntries(Object.entries(process.env)
