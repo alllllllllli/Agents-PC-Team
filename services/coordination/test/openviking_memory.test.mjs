@@ -5,7 +5,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 
-import { deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
+import { advanceRequest } from '../../worker-control/coordinate.mjs';
+import { coordinationApi, deviceApi, runAssignedTask } from '../../worker-control/worker.mjs';
 import { startAgentsPcTeamService } from '../src/agents_pc_team_service.js';
 
 test('OpenViking grants follow the executing lease and only a subset can be delegated', async (t) => {
@@ -129,4 +130,36 @@ test('OpenViking grants follow the executing lease and only a subset can be dele
   assert.equal((await otherApi('/worker/tasks/memory', {
     task_id: transferable.task_id, attempt: transferred.attempt, uri: resource,
   })).content, 'Project fact: 42');
+
+  const customerId = 'customer-memory-request';
+  await otherApi('/customer/requests', { request_id: customerId, message: 'Tell me the recorded project fact.' });
+  await memberApi('/devices/heartbeat', { agent_id: 'member', status: 'idle' });
+  const memoryCatalog = [{ uri: resource, description: 'The project plan and its recorded fact.' },
+    { uri: ungranted, description: 'Owner notes on installation.' }];
+  const select = (uri) => advanceRequest({
+    request: coordinationApi(origin(), ownerToken, 'x-team-token'), requestId: customerId,
+    memberRuntimes: new Map([['member', 'codex']]), memoryCatalog,
+    decide: async (role, context) => {
+      if (!context.members) {
+        assert.equal(context.available_memory, undefined);
+        return { decision: 'ready' };
+      }
+      assert.match(role, /memory_refs/);
+      assert.deepEqual(context.available_memory, memoryCatalog);
+      return { decision: 'assign', agent_id: 'member', title: 'Read the project fact',
+        brief: 'Read the supplied project plan.', acceptance: 'Report the fact from the plan.', memory_refs: [uri] };
+    },
+  });
+  const beforeDispatch = service.board.readAllTasks().length;
+  await assert.rejects(select('viking://resources/projects/agents-pc-team/unlisted.md'), /outside the approved catalog/);
+  assert.equal(service.board.readAllTasks().length, beforeDispatch);
+  const { task_id: coordinated } = await select(resource);
+  const resultWithMemory = await runAssignedTask({ request: memberApi, runtime: 'codex',
+    execute: async ({ assignment: work, memory }) => {
+      assert.equal(work.task_id, coordinated);
+      assert.deepEqual(memory, [{ uri: resource, content: 'Project fact: 42' }]);
+      return { outcome: 'pass', evidence: 'The project fact is 42.' };
+    },
+  });
+  assert.equal(resultWithMemory.state, 'review');
 });
