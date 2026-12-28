@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { statSync } from 'node:fs';
 import path from 'node:path';
+import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { pathToFileURL } from 'node:url';
 
@@ -42,7 +43,7 @@ export function runLocalRuntime({ assignment, executable, workspace, signal }) {
     reviewNote ? `Requested changes: ${reviewNote}` : '',
     'Report what you actually did, what you verified, and any remaining failures.'].filter(Boolean).join('\n\n');
   const args = runtime === 'codex'
-    ? ['exec', '--json', '--sandbox', 'read-only', '--skip-git-repo-check', '-']
+    ? ['exec', '--json', '--ephemeral', '--sandbox', 'read-only', '--skip-git-repo-check', '-']
     : ['run', '--format', 'json', '--dir', workspace, '--', prompt];
   return new Promise((resolve, reject) => {
     // Local runtime authentication can come from its normal environment or profile.
@@ -50,23 +51,28 @@ export function runLocalRuntime({ assignment, executable, workspace, signal }) {
       .filter(([key]) => !key.toUpperCase().startsWith('AGENTS_PC_TEAM_')));
     const child = spawn(executable, args, {
       cwd: workspace, env, shell: false, windowsHide: true, signal,
-      stdio: [runtime === 'codex' ? 'pipe' : 'ignore', 'pipe', 'pipe'],
+      stdio: [runtime === 'codex' ? 'pipe' : 'ignore', 'pipe', 'ignore'],
     });
-    let output = Buffer.alloc(0);
-    let errors = Buffer.alloc(0);
-    function retainTail(previous, chunk) {
-      return Buffer.concat([previous, chunk]).subarray(-MAX_OUTPUT_BYTES);
-    }
-    child.stdout.on('data', (chunk) => { output = retainTail(output, chunk); });
-    child.stderr.on('data', (chunk) => { errors = retainTail(errors, chunk); });
+    const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+    let result = '';
+    lines.on('line', (line) => {
+      let event;
+      try { event = JSON.parse(line); } catch { return; }
+      if (runtime === 'codex' && event?.type === 'item.completed' && event.item?.type === 'agent_message'
+          && typeof event.item.text === 'string') {
+        result = event.item.text.slice(-MAX_OUTPUT_BYTES);
+      } else if (runtime === 'opencode' && event?.type === 'text' && typeof event.part?.text === 'string') {
+        result = (result + event.part.text).slice(-MAX_OUTPUT_BYTES);
+      }
+    });
     child.on('error', reject);
     child.on('close', (code) => {
-      const record = JSON.stringify({ runtime, exit_code: code, stdout: output.toString('utf8'), stderr: errors.toString('utf8') });
-      const evidence = Buffer.byteLength(record) <= 79_000
-        ? record : JSON.stringify({ runtime, exit_code: code, output_omitted: 'Runtime output exceeded the evidence limit' });
-      resolve({ outcome: code === 0 && output.length > 0 ? 'pass' : 'fail',
+      const resultBytes = Buffer.from(result.trim(), 'utf8').subarray(-MAX_OUTPUT_BYTES);
+      const evidence = JSON.stringify({ runtime, exit_code: code, result: resultBytes.toString('utf8') });
+      const hasEvidence = resultBytes.length > 0 && Buffer.byteLength(evidence) <= 79_000;
+      resolve({ outcome: code === 0 && hasEvidence ? 'pass' : 'fail',
         note: `${runtime} process exited with status ${code ?? 'unknown'}. Review evidence against the acceptance criteria.`,
-        evidence });
+        evidence: hasEvidence ? evidence : JSON.stringify({ runtime, exit_code: code, result: null }) });
     });
     if (child.stdin) {
       child.stdin.on('error', () => {});
