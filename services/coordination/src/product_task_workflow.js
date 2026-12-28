@@ -194,6 +194,33 @@ export function createProductTaskRoutes({ board, directory }) {
     return { assignment: view(row), evidence: evidence ? { ...evidence, content: content ?? null } : null };
   }
 
+  function reassign(body) {
+    const agentId = identifier(body.agent_id, 'agent_id');
+    const roster = directory.roster({ accountId: directory.accountId });
+    const lead = roster.agents.find((agent) => agent.role === 'lead');
+    const target = roster.agents.find((agent) => agent.agent_id === agentId && agent.role !== 'lead');
+    if (!lead || !target?.device_id || !roster.devices.some((device) => device.device_id === target.device_id)) {
+      throw new TeamError('INVALID_FIELD', 'A lead and a member on a paired device are required');
+    }
+    return board.tx(() => {
+      const row = readAssignment(body.task_id);
+      const task = board.getTaskView(row.task_id);
+      if (row.state === 'accepted' || row.state === 'review' || ['done', 'canceled'].includes(task.lifecycle)) {
+        conflict('Only a task awaiting execution can be reassigned');
+      }
+      if (row.state === 'assigned' && row.agent_id === agentId && row.device_id === target.device_id) {
+        return { assignment: view(row) };
+      }
+      if (task.lease_until > Date.now()) conflict('The previous execution lease is still active');
+      db.prepare(`UPDATE product_task_assignment SET agent_id = ?, device_id = ?, state = 'assigned',
+        attempt = NULL, evidence_id = NULL WHERE task_id = ?`).run(agentId, target.device_id, row.task_id);
+      board.appendEvent('product.task.reassigned', row.task_id, lead.agent_id, {
+        previous_agent_id: row.agent_id, previous_device_id: row.device_id, agent_id: agentId, device_id: target.device_id,
+      });
+      return { assignment: view(readAssignment(row.task_id)) };
+    });
+  }
+
   function availableAssignments(identity) {
     if (identity.accountId !== directory.accountId) unauthorized();
     const allowedAgents = new Set(directory.roster(identity).agents
@@ -211,6 +238,7 @@ export function createProductTaskRoutes({ board, directory }) {
 
   return {
     'POST /team/tasks/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
+    'POST /team/tasks/reassign': { auth: 'owner', handle: ({ body }) => reassign(body) },
     'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => details(params.task_id) },
     'POST /team/tasks/review': { auth: 'owner', handle: ({ body }) => review(body) },
     'GET /worker/tasks': { auth: 'device', handle: ({ identity }) => ({ assignments: availableAssignments(identity) }) },

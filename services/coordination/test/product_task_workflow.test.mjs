@@ -98,5 +98,23 @@ test('owner assigns to a paired device, reviews its evidence, and retries safely
   assert.deepEqual(await call('/team/tasks/review', decision), accepted);
   assert.equal((await call(`/task/evidence?taskId=${taskId}`)).evidence.length, 2);
   assert.deepEqual((await renewedWorkerApi('/worker/tasks')).assignments.map((item) => item.task_id), [dependent.task_id]);
+  await call('/team/agents/upsert', {
+    ...workAgent, agent_id: 'second-member', name: 'Second member', device_id: other.device_id,
+  });
+  const dependentClaim = await renewedWorkerApi('/worker/tasks/claim', { task_id: dependent.task_id });
+  const move = { task_id: dependent.task_id, agent_id: 'second-member' };
+  await call('/team/tasks/reassign', move, undefined, 409);
+  server.board.db.prepare('UPDATE task SET lease_until = ? WHERE task_id = ?').run(Date.now() - 1, dependent.task_id);
+  const reassigned = await call('/team/tasks/reassign', move);
+  assert.equal(reassigned.assignment.device_id, other.device_id);
+  assert.deepEqual(await call('/team/tasks/reassign', move), reassigned);
+  assert.deepEqual((await renewedWorkerApi('/worker/tasks')).assignments, []);
+  await assert.rejects(renewedWorkerApi('/worker/tasks/submit', {
+    task_id: dependent.task_id, attempt: dependentClaim.attempt, evidence: 'Old worker result', outcome: 'pass',
+  }), { status: 401 });
+  const newWorker = deviceApi(endpoint(), other.token);
+  const newClaim = await newWorker('/worker/tasks/claim', { task_id: dependent.task_id });
+  assert.equal(newClaim.assignment.agent_id, 'second-member');
+  assert.notEqual(newClaim.attempt, dependentClaim.attempt);
   assert.equal(executed, 1);
 });
