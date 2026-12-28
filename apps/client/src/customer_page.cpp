@@ -241,6 +241,8 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
     const auto request_id = request.value("request_id").toString();
     layout->addWidget(text_label(message, card));
     const auto rounds = request.value("clarifications").toArray();
+    const auto latest_id = rounds.isEmpty() ? QString{}
+        : rounds.last().toObject().value("clarification_id").toString();
     QString clarification_context;
     QString pending_clarification_id;
     for (const auto& entry : rounds) {
@@ -267,16 +269,16 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
         if (task.isEmpty() && !request_id.isEmpty() && status == "received") {
             if (rounds.size() < max_clarifications) {
                 auto* ask = new QPushButton("请需求方补充…", card);
-                connect(ask, &QPushButton::clicked, this, [this, request_id, previous_rounds = rounds.size()] {
-                    ask_clarification(request_id, previous_rounds);
+                connect(ask, &QPushButton::clicked, this, [this, request_id, latest_id] {
+                    ask_clarification(request_id, latest_id);
                 });
                 layout->addWidget(ask, 0, Qt::AlignLeft);
             }
             const auto task_brief = message.size() + clarification_context.size() <= 4000
                 ? message + clarification_context : message;
             auto* dispatch = new QPushButton("派发此需求…", card);
-            connect(dispatch, &QPushButton::clicked, this, [this, request_id, task_brief] {
-                if (!active_reply_ && owner_mode_) dispatch_(request_id, task_brief);
+            connect(dispatch, &QPushButton::clicked, this, [this, request_id, task_brief, latest_id] {
+                if (!active_reply_ && owner_mode_) dispatch_(request_id, task_brief, latest_id);
             });
             layout->addWidget(dispatch, 0, Qt::AlignLeft);
             auto* link = new QPushButton("关联已派发任务…", card);
@@ -318,7 +320,7 @@ void CustomerPage::submit_request() {
     send_request("/customer/requests", {{"request_id", request_id}, {"message", message}}, "需求已提交。", key);
 }
 
-void CustomerPage::ask_clarification(const QString& request_id, qsizetype previous_rounds) {
+void CustomerPage::ask_clarification(const QString& request_id, const QString& latest_clarification_id) {
     if (active_reply_ || !owner_mode_ || owner_token_.isEmpty()) return;
     bool confirmed = false;
     const auto question = QInputDialog::getMultiLineText(this, "请需求方补充", "需要需求方补充哪些信息？",
@@ -328,8 +330,10 @@ void CustomerPage::ask_clarification(const QString& request_id, qsizetype previo
         set_status("补充问题须为 1 到 2000 字。", true);
         return;
     }
+    const auto expected_id = latest_clarification_id.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                                                : QJsonValue(latest_clarification_id);
     const QJsonObject fingerprint{{"service", service_.toString()}, {"request_id", request_id},
-                                  {"previous_rounds", previous_rounds}, {"question", question}};
+                                  {"expected_clarification_id", expected_id}, {"question", question}};
     const auto key = pending_id_key("pendingClarification", fingerprint);
     const auto clarification_id = load_or_create_pending_id(key);
     if (clarification_id.isEmpty()) {
@@ -337,7 +341,7 @@ void CustomerPage::ask_clarification(const QString& request_id, qsizetype previo
         return;
     }
     send_request("/team/requests/clarify", {{"request_id", request_id}, {"clarification_id", clarification_id},
-                 {"question", question}}, "已请需求方补充信息。", key);
+                 {"expected_clarification_id", expected_id}, {"question", question}}, "已请需求方补充信息。", key);
 }
 
 void CustomerPage::answer_clarification(const QString& request_id, const QString& clarification_id) {
@@ -390,13 +394,15 @@ void CustomerPage::send_request(const QString& path, QJsonObject body, const QSt
     set_status("正在提交…");
     update_controls();
     connect(reply, &QNetworkReply::finished, this, [this, reply, success_message, pending_key] {
+        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto object = QJsonDocument::fromJson(reply->readAll()).object();
         const auto error = reply_error(*reply, object);
         reply->deleteLater();
         if (active_reply_ != reply) return;
         active_reply_.clear();
         if (!error.isEmpty() || !object.value("request").isObject()) {
-            set_status("提交失败。" + error, true);
+            const auto hint = status == 409 ? QString("请刷新需求后核对当前状态。") : QString{};
+            set_status("提交失败。" + error + hint, true);
             update_controls();
             return;
         }

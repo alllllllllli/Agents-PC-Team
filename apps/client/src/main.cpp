@@ -215,8 +215,9 @@ public:
         add_page_navigation(navigation_layout, "会话", 3);
         navigation_layout->addStretch();
 
-        customer_page_ = new CustomerPage(*network_, [this](const QString& request_id, const QString& message) {
-            prepare_assignment(request_id, message);
+        customer_page_ = new CustomerPage(*network_, [this](const QString& request_id, const QString& message,
+                                                           const QString& latest_clarification_id) {
+            prepare_assignment(request_id, message, latest_clarification_id);
         }, pages_);
         pages_->addWidget(customer_page_);
         // The team page shares the network endpoint with the tasks page.
@@ -1082,6 +1083,7 @@ private:
                     }
                     if (!hint.isEmpty()) message += QString("\n%1").arg(hint);
                 }
+                if (from_customer && status == 409) message += "\n请刷新需求后核对当前状态。";
                 if (connection_unchanged) report(message, true);
                 return;
             }
@@ -1110,7 +1112,8 @@ private:
         });
     }
 
-    void prepare_assignment(const QString& customer_request_id = {}, const QString& customer_message = {}) {
+    void prepare_assignment(const QString& customer_request_id = {}, const QString& customer_message = {},
+                            const QString& latest_clarification_id = {}) {
         const auto report = [this, from_customer = !customer_request_id.isEmpty()](const QString& message, bool error) {
             if (from_customer) customer_page_->set_status(message, error);
             else set_task_state(message, error);
@@ -1137,7 +1140,8 @@ private:
         report("正在读取可派发成员…", false);
         auto* reply = network_->get(request);
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, endpoint, owner_token, device_token, customer_request_id, customer_message, report] {
+                [this, reply, endpoint, owner_token, device_token, customer_request_id, customer_message,
+                 latest_clarification_id, report] {
             assignment_roster_pending_ = false;
             const auto result = read_device_reply(reply);
             if (endpoint != device_service_url(endpoint_input_->text())
@@ -1153,12 +1157,13 @@ private:
                 return;
             }
             report({}, false);
-            create_service_task(choices, customer_request_id, customer_message);
+            create_service_task(choices, customer_request_id, customer_message, latest_clarification_id);
         });
     }
 
     void create_service_task(const QList<QPair<QString, QString>>& members = {},
-                             const QString& customer_request_id = {}, const QString& customer_message = {}) {
+                             const QString& customer_request_id = {}, const QString& customer_message = {},
+                             const QString& latest_clarification_id = {}) {
         const bool from_customer = !customer_request_id.isEmpty();
         const auto report = [this, from_customer](const QString& message, bool error) {
             if (from_customer) customer_page_->set_status(message, error);
@@ -1237,7 +1242,11 @@ private:
         if (!acceptance_text.isEmpty()) body.insert("acceptance", acceptance_text);
         const auto route = from_customer ? QString("/team/requests/assign")
             : is_assignment ? QString("/team/tasks/assign") : QString("/task/create");
-        if (from_customer) body.insert("customer_request_id", customer_request_id);
+        if (from_customer) {
+            body.insert("customer_request_id", customer_request_id);
+            body.insert("expected_clarification_id", latest_clarification_id.isEmpty() ? QJsonValue(QJsonValue::Null)
+                                                                                      : QJsonValue(latest_clarification_id));
+        }
         if (is_assignment) {
             body.insert("agent_id", member->currentData().toString());
             body.insert("runtime", runtime->currentData().toString());
