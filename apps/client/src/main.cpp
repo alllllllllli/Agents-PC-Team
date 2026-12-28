@@ -9,6 +9,7 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #include <QFutureWatcher>
@@ -2059,6 +2060,14 @@ private:
                             connect(open, &QPushButton::clicked, card, [card, resume_id] {
                                 const auto error = start_local_codex_session(resume_id);
                                 if (!error.isEmpty()) QMessageBox::warning(card, "打开会话", error);
+                            });
+                            card_layout->addWidget(open, 0, Qt::AlignLeft);
+                        } else if (const auto url = local_opencode_session_url(session); url.isValid()) {
+                            auto* open = new QPushButton("在 OpenCode 中打开…", card);
+                            connect(open, &QPushButton::clicked, card, [card, url] {
+                                if (!QDesktopServices::openUrl(url)) {
+                                    QMessageBox::warning(card, "打开会话", "无法打开 OpenCode 桌面版。请检查安装。");
+                                }
                             });
                             card_layout->addWidget(open, 0, Qt::AlignLeft);
                         }

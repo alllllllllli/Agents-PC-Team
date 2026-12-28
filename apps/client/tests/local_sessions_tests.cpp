@@ -34,6 +34,22 @@ void test_codex_resume_requires_a_local_rollout_id() {
     session.session_id += " --last";
     require(local_codex_resume_id(session).isEmpty(), "A malformed rollout name must not become a CLI argument");
 }
+
+void test_opencode_link_requires_a_session_id() {
+    LocalSessionSummary session;
+    session.source = "OpenCode";
+    session.session_id = "ses_fx0003aaaaaaaaaaaaaaaaaa";
+    require(local_opencode_session_url(session).toString() == "opencode://session/ses_fx0003aaaaaaaaaaaaaaaaaa",
+            "OpenCode should open the exact session in the desktop app");
+
+    session.source = "WorkBuddy";
+    require(local_opencode_session_url(session).isEmpty(), "Other providers must not open OpenCode");
+    session.source = "OpenCode";
+    session.session_id = "draft_01945678-1234-7567-8123-123456789abc";
+    require(local_opencode_session_url(session).isEmpty(), "OpenCode drafts must not become session links");
+    session.session_id = "ses_example?directory=elsewhere";
+    require(local_opencode_session_url(session).isEmpty(), "An ID must not add URL parameters");
+}
 #endif
 
 void create_opencode_database(const QString& path) {
@@ -378,6 +394,7 @@ int main(int argc, char* argv[]) {
     try {
 #ifdef Q_OS_WIN
         test_codex_resume_requires_a_local_rollout_id();
+        test_opencode_link_requires_a_session_id();
 #endif
         test_sources_are_read_metadata_only_and_workbuddy_filters_remote_or_deleted_rows();
         test_index_record_conversion_is_path_free_and_uses_service_source_names();

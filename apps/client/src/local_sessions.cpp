@@ -190,4 +190,13 @@ QString start_local_codex_session(const QString& resume_id) {
     if (!process.startDetached()) return "无法在 Windows 终端启动 Codex。";
     return {};
 }
+
+QUrl local_opencode_session_url(const LocalSessionSummary& session) {
+    if (session.source != "OpenCode") return {};
+
+    static const QRegularExpression session_id(R"(\Ases_[A-Za-z0-9_-]{1,252}\z)");
+    if (!session_id.match(session.session_id).hasMatch()) return {};
+
+    return QUrl("opencode://session/" + session.session_id);
+}
 #endif
