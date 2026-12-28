@@ -56,7 +56,7 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 
 - Finish module-level migration and remove duplicate representations where compatibility permits.
 - The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. Verify upgrade and recovery against the live deployment.
-- Publish a product-level quick start and contribution guide.
+- The [quick start](quick-start.md) covers pairing, session indexes, and the first task. The [contribution guide](../CONTRIBUTING.md) covers testing and Git backups.
 - Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. The service can terminate HTTPS directly. Local verification covered certificate validation, device pairing, and heartbeat. The development account reported two existing tunnels and a quota of two. Public verification needs a slot for the project or an existing tunnel designated for it.
 - Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
 

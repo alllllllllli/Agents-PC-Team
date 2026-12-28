@@ -4,6 +4,8 @@ Agents-PC Team is a multi-device agent team system. A customer-facing AI receive
 
 The repository is a new product with shared C++20 contracts and a Windows/Android client direction built around one native Qt Widgets application. Existing projects are implementation references. Code migration will keep each component's provenance, license, tests, and adapter boundary visible.
 
+Use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
+
 ## Product flow
 
 ```mermaid
@@ -60,7 +62,7 @@ The native Qt client pairs devices, updates presence, and shows the live team ro
 5. Shared memory is accessed through a documented boundary so that agents can use consistent team context.
 6. UI and service modules communicate through contracts and adapters rather than relying on each other's internal data models.
 
-## Build the C++ baseline
+## Build the C++ client
 
 The shared team contracts and read-only session index scanner build with MSVC and CMake.
 
