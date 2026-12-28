@@ -1,0 +1,50 @@
+# Customer requests and result relay
+
+Agents-PC Team has one owner account. A paired device records a customer request, the owner links the request to an assigned task, and the lead accepts the worker's evidence. The owner then publishes a customer-facing reply. The request and reply can be read from another paired device on the same account.
+
+## Send a request
+
+Start the coordination service and pair the customer device using the [local setup guide](../README.md#run-a-local-team). Use the returned device token as the `x-team-device-token` header. For a local smoke check in PowerShell 7, keep it in memory using a masked prompt.
+
+```powershell
+$origin = 'http://127.0.0.1:13090'
+$deviceHeaders = @{ 'x-team-device-token' = Read-Host 'Paired device token' -MaskInput }
+$requestId = [Guid]::NewGuid().ToString()
+$submission = @{
+    request_id = $requestId
+    message = 'Calculate 6 times 7 and report the result.'
+} | ConvertTo-Json -Compress
+Invoke-RestMethod -Uri "$origin/customer/requests" -Method Post `
+    -Headers $deviceHeaders -ContentType 'application/json' -Body $submission
+```
+
+Reuse the same request ID and message to retry a submission after an uncertain response. A different message with the same ID is rejected. Use `GET /customer/requests/detail?request_id=<id>` for one request or `GET /customer/requests` for recent requests. To read older requests, pass the returned `next_cursor` as `?cursor=<value>`.
+
+## Link and complete the work
+
+Use the owner token as the `x-team-token` header. `GET /team/requests` lists incoming requests and shows the state and ID of each linked task. Assign a task to a paired worker in the Qt task view or through `POST /team/tasks/assign`. Copy the assigned task ID and link it to the customer request.
+
+```powershell
+$ownerHeaders = @{ 'x-team-token' = Read-Host 'Coordination owner token' -MaskInput }
+$taskId = '<assigned task ID>'
+$link = @{ request_id = $requestId; task_id = $taskId } | ConvertTo-Json -Compress
+Invoke-RestMethod -Uri "$origin/team/requests/link" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' -Body $link
+```
+
+After the worker submits evidence, review it in the Qt task detail or through `GET /team/tasks/detail?task_id=<id>`. Accept it in the task detail or call `POST /team/tasks/review` with the task ID, the evidence ID, and `decision: "accept"`. An accepted task can carry a separate reply written for the customer.
+
+```powershell
+$reply = @{ request_id = $requestId; message = 'The result is 42.' } | ConvertTo-Json -Compress
+Invoke-RestMethod -Uri "$origin/team/requests/relay" -Method Post `
+    -Headers $ownerHeaders -ContentType 'application/json' -Body $reply
+
+$detail = Invoke-RestMethod -Uri "$origin/customer/requests/detail?request_id=$requestId" -Headers $deviceHeaders
+$detail.request
+```
+
+The returned request has status `completed` and its `result` contains the published reply. While work is assigned or accepted and awaiting publication, the customer sees `in_progress` and an empty result. Task evidence and review notes are available through the owner task routes.
+
+## Verify locally
+
+From `services/coordination`, run `node --test test/customer_intake.test.mjs test/product_task_workflow.test.mjs`. The tests use temporary SQLite storage and paired device identities, check restart and retry behavior, and verify that only an explicitly published reply appears in the customer view.
