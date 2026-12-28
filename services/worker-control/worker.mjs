@@ -64,7 +64,17 @@ export function runLocalRuntime({ assignment, executable, workspace, signal, ins
     // Local runtime authentication can come from its normal environment or profile.
     const env = Object.fromEntries(Object.entries(process.env)
       .filter(([key]) => !key.toUpperCase().startsWith('AGENTS_PC_TEAM_')));
-    if (!codex && decisionOnly) env.OPENCODE_PERMISSION = '{"*":"deny"}';
+    if (!codex && decisionOnly) {
+      // A standalone server still loads global configuration, including configured MCP tools.
+      const configVariables = new Set(['XDG_CONFIG_HOME', 'OPENCODE_CONFIG_DIR', 'OPENCODE_CONFIG',
+        'OPENCODE_CONFIG_CONTENT', 'OPENCODE_PERMISSION']);
+      for (const key of Object.keys(env)) {
+        if (configVariables.has(key.toUpperCase())) delete env[key];
+      }
+      env.XDG_CONFIG_HOME = workspace;
+      env.OPENCODE_CONFIG_DIR = workspace;
+      env.OPENCODE_PERMISSION = '{"*":"deny"}';
+    }
     const child = spawn(executable, args, {
       cwd: workspace, env, shell: false, windowsHide: true, signal,
       stdio: [useStdin ? 'pipe' : 'ignore', 'pipe', 'ignore'],
