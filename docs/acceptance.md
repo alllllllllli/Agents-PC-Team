@@ -11,10 +11,11 @@ Use the Windows Release client and Android ARM64 test APK built from the same Gi
 
 ## Verify genuine session indexes in both directions
 
-1. Create an identifiable test session in a supported application on each device. Record the source and session ID from each device. Use independently created sessions for this check.
-2. Open **会话** and choose **扫描并同步索引** on each client. After both uploads complete, choose **更新跨设备索引** on each client.
-3. Verify that Android shows the actual Windows record and Windows shows the actual Android record. Check the source, originating device, and update time against the original sessions. Cross-device records carry session metadata. Keep titles, paths, and transcripts out of acceptance logs.
-4. Repeat the sync. Both original record IDs should remain stable. Restart the clients and verify that the same-account index remains available.
+1. On Windows, create a test session in Codex, OpenCode, DeepSeek Harness, or WorkBuddy. On the Android device, create a separate session in DeepSeek Harness Mobile and export its workspace to a local ZIP. Record each source and session ID.
+2. On Android, open **会话**, choose **导入 DSH Mobile 会话索引…**, and select the [workspace ZIP](session-index-sync.md#import-an-android-workspace). Check that the local card shows the expected ID. The imported update time comes from the session log entry in the ZIP.
+3. Choose **扫描并同步索引** in Windows **会话**, then **扫描并同步索引** on Android. After both uploads finish, choose **更新跨设备索引** on both clients.
+4. Verify that Android shows the Windows session and Windows shows the Android `deepseek-harness` session. Compare the IDs, source devices, and update times with the local cards. Keep titles, paths, and transcripts out of acceptance logs.
+5. Import the same ZIP again and repeat the sync. Check that the IDs remain stable and each record appears once. Restart both clients, refresh the cross-device indexes, and confirm that both records are still visible.
 
 ## Verify the customer workflow
 
