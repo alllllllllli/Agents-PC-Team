@@ -2,6 +2,7 @@
 #include "device_credentials.hpp"
 #include "local_sessions.hpp"
 #include "session_index_sync.hpp"
+#include "session_list.hpp"
 
 #include <QApplication>
 #include <QByteArray>
@@ -9,7 +10,6 @@
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDateTime>
-#include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
 #ifdef Q_OS_ANDROID
@@ -1955,7 +1955,7 @@ private:
         layout->setContentsMargins(28, 28, 28, 28);
         layout->setSpacing(12);
 
-        auto* title = new QLabel("本机会话", page);
+        auto* title = new QLabel("会话", page);
         title->setObjectName("pageTitle");
         auto* detail = new QLabel(
 #ifdef Q_OS_ANDROID
@@ -1992,7 +1992,7 @@ private:
         credential_row->addWidget(session_token_input_, 1);
         credential_row->addWidget(show_token);
         auto* identity_detail = new QLabel(
-            "可在“团队”页配对设备或在此输入已有凭证。凭证只保留在当前进程内。", page);
+            "可在“团队”页配对设备。手动输入的凭证仅本次有效。", page);
         identity_detail->setObjectName("muted");
         identity_detail->setWordWrap(true);
         session_sync_button_ = new QPushButton("扫描并同步索引", page);
@@ -2002,14 +2002,7 @@ private:
         session_state_ = new QLabel("选择此页面后扫描本机会话索引。", page);
         session_state_->setObjectName("muted");
         session_state_->setWordWrap(true);
-        session_cards_layout_ = new QVBoxLayout();
-        session_cards_layout_->setSpacing(8);
-        auto* session_cards = new QWidget(page);
-        session_cards->setLayout(session_cards_layout_);
-        auto* scroll_area = new QScrollArea(page);
-        scroll_area->setWidgetResizable(true);
-        scroll_area->setFrameShape(QFrame::NoFrame);
-        scroll_area->setWidget(session_cards);
+        session_list_ = new SessionList(page);
 
         layout->addWidget(title);
         layout->addWidget(detail);
@@ -2051,7 +2044,7 @@ private:
         layout->addWidget(session_import_, 0, Qt::AlignLeft);
 #endif
         layout->addWidget(session_state_);
-        layout->addWidget(scroll_area, 1);
+        layout->addWidget(session_list_, 1);
         return page;
     }
 
@@ -2067,10 +2060,7 @@ private:
     void load_local_sessions() {
         if (!session_refresh_->isEnabled()) return;
 
-        while (auto* item = session_cards_layout_->takeAt(0)) {
-            if (auto* widget = item->widget()) widget->deleteLater();
-            delete item;
-        }
+        session_list_->set_records(QVector<LocalSessionSummary>{});
         set_session_busy(true);
         session_state_->setText("正在扫描本机会话索引…");
         session_state_->setStyleSheet(QString());
@@ -2079,47 +2069,7 @@ private:
         connect(watcher, &QFutureWatcher<LocalSessionReadResult>::finished, this,
                 [this, watcher] {
                     const auto result = watcher->result();
-                    for (const auto& session : result.sessions) {
-                        auto* card = new QFrame(this);
-                        card->setObjectName("taskCard");
-                        auto* card_layout = new QVBoxLayout(card);
-                        card_layout->setContentsMargins(14, 10, 14, 10);
-                        card_layout->setSpacing(4);
-                        auto* session_id = new QLabel(session.session_id, card);
-                        session_id->setObjectName("cardTitle");
-                        session_id->setTextInteractionFlags(Qt::TextSelectableByMouse);
-                        auto* metadata = new QLabel(
-                            QString("%1 · %2 · %3")
-                                .arg(session.source, session.status,
-                                     QDateTime::fromMSecsSinceEpoch(session.updated_at)
-                                         .toLocalTime().toString("yyyy-MM-dd HH:mm")), card);
-                        metadata->setObjectName("muted");
-                        card_layout->addWidget(session_id);
-                        card_layout->addWidget(metadata);
-#ifdef Q_OS_WIN
-                        const auto resume_id = local_codex_resume_id(session);
-                        if (!resume_id.isEmpty()) {
-                            auto* open = new QPushButton("在 Codex 中打开…", card);
-                            connect(open, &QPushButton::clicked, card, [card, resume_id] {
-                                const auto error = start_local_codex_session(resume_id);
-                                if (!error.isEmpty()) QMessageBox::warning(card, "打开会话", error);
-                            });
-                            card_layout->addWidget(open, 0, Qt::AlignLeft);
-                        } else if (const auto url = local_desktop_session_url(session); url.isValid()) {
-                            const auto source = session.source;
-                            auto* open = new QPushButton(QString("在 %1 中打开…").arg(source), card);
-                            connect(open, &QPushButton::clicked, card, [card, url, source] {
-                                if (!QDesktopServices::openUrl(url)) {
-                                    QMessageBox::warning(card, "打开会话",
-                                        QString("无法打开 %1 桌面版。请检查安装。").arg(source));
-                                }
-                            });
-                            card_layout->addWidget(open, 0, Qt::AlignLeft);
-                        }
-#endif
-                        session_cards_layout_->addWidget(card);
-                    }
-
+                    session_list_->set_records(result.sessions);
                     QStringList status_parts;
                     status_parts.push_back(QString("找到 %1 个本机会话").arg(result.sessions.size()));
                     for (const auto& warning : result.warnings) status_parts.push_back(warning);
@@ -2191,45 +2141,8 @@ private:
             fail_session_sync(cached.error);
             return;
         }
-        show_remote_session_indexes(cached.records, cached.cursor, "正在检查服务端索引变更…");
+        session_list_->set_records(cached.records);
         pull_session_index_page(*connection, cached.cursor, {});
-    }
-
-    void show_remote_session_indexes(
-        const QVector<RemoteSessionIndexRecord>& records,
-        quint64 cursor,
-        const QString& state) {
-        while (auto* item = session_cards_layout_->takeAt(0)) {
-            if (auto* widget = item->widget()) widget->deleteLater();
-            delete item;
-        }
-        for (const auto& record : records) {
-            auto* card = new QFrame(this);
-            card->setObjectName("taskCard");
-            auto* card_layout = new QVBoxLayout(card);
-            card_layout->setContentsMargins(14, 10, 14, 10);
-            card_layout->setSpacing(4);
-            auto* session_id = new QLabel(record.source_session_id, card);
-            session_id->setObjectName("cardTitle");
-            session_id->setTextInteractionFlags(Qt::TextSelectableByMouse);
-            auto* metadata = new QLabel(
-                QString("%1 · 设备 %2 · %3")
-                    .arg(record.source, record.device_id,
-                         QDateTime::fromMSecsSinceEpoch(record.source_updated_at)
-                             .toLocalTime().toString("yyyy-MM-dd HH:mm")), card);
-            metadata->setObjectName("muted");
-            card_layout->addWidget(session_id);
-            card_layout->addWidget(metadata);
-            session_cards_layout_->addWidget(card);
-        }
-        session_state_->setStyleSheet(QString());
-        if (!state.isEmpty()) {
-            session_state_->setText(state);
-        } else {
-            session_state_->setText(
-                QString("已缓存 %1 条同账号跨设备会话索引，游标 %2。")
-                    .arg(records.size()).arg(QString::number(cursor)));
-        }
     }
 
     QString session_outbox_path() const {
@@ -2364,7 +2277,8 @@ private:
             auto summary = QString("跨设备索引已更新，现有 %1 条记录，服务端游标 %2。")
                                .arg(cached_page.records.size()).arg(cached_page.cursor);
             if (!warnings.isEmpty()) summary += "\n" + warnings.join("\n");
-            show_remote_session_indexes(cached_page.records, cached_page.cursor, summary);
+            session_list_->set_records(cached_page.records);
+            set_session_sync_state(summary, false);
             if (!warnings.isEmpty()) session_state_->setStyleSheet("color: #825b12;");
             set_session_busy(false);
         });
@@ -2397,7 +2311,7 @@ private:
     QStackedWidget* pages_{};
     std::array<QPushButton*, 4> navigation_buttons_{};
     QLabel* session_state_{};
-    QVBoxLayout* session_cards_layout_{};
+    SessionList* session_list_{};
     QPushButton* session_refresh_{};
     QPushButton* session_sync_button_{};
     QPushButton* session_pull_button_{};

@@ -10,6 +10,8 @@ qt_add_executable(agents_pc_team_client
     src/local_sessions.hpp
     src/session_index_sync.cpp
     src/session_index_sync.hpp
+    src/session_list.cpp
+    src/session_list.hpp
 )
 
 target_compile_features(agents_pc_team_client PRIVATE cxx_std_20)
