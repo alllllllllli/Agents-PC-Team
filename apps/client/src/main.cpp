@@ -2096,11 +2096,13 @@ private:
                                 if (!error.isEmpty()) QMessageBox::warning(card, "打开会话", error);
                             });
                             card_layout->addWidget(open, 0, Qt::AlignLeft);
-                        } else if (const auto url = local_opencode_session_url(session); url.isValid()) {
-                            auto* open = new QPushButton("在 OpenCode 中打开…", card);
-                            connect(open, &QPushButton::clicked, card, [card, url] {
+                        } else if (const auto url = local_desktop_session_url(session); url.isValid()) {
+                            const auto source = session.source;
+                            auto* open = new QPushButton(QString("在 %1 中打开…").arg(source), card);
+                            connect(open, &QPushButton::clicked, card, [card, url, source] {
                                 if (!QDesktopServices::openUrl(url)) {
-                                    QMessageBox::warning(card, "打开会话", "无法打开 OpenCode 桌面版。请检查安装。");
+                                    QMessageBox::warning(card, "打开会话",
+                                        QString("无法打开 %1 桌面版。请检查安装。").arg(source));
                                 }
                             });
                             card_layout->addWidget(open, 0, Qt::AlignLeft);

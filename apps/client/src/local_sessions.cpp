@@ -241,12 +241,16 @@ QString start_local_codex_session(const QString& resume_id) {
     return {};
 }
 
-QUrl local_opencode_session_url(const LocalSessionSummary& session) {
-    if (session.source != "OpenCode") return {};
-
-    static const QRegularExpression session_id(R"(\Ases_[A-Za-z0-9_-]{1,252}\z)");
-    if (!session_id.match(session.session_id).hasMatch()) return {};
-
-    return QUrl("opencode://session/" + session.session_id);
+QUrl local_desktop_session_url(const LocalSessionSummary& session) {
+    static const QRegularExpression opencode_id(R"(\Ases_[A-Za-z0-9_-]{1,252}\z)");
+    static const QRegularExpression workbuddy_id(
+        R"(\A[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}\z)");
+    if (session.source == "OpenCode" && opencode_id.match(session.session_id).hasMatch()) {
+        return QUrl("opencode://session/" + session.session_id);
+    }
+    if (session.source == "WorkBuddy" && workbuddy_id.match(session.session_id).hasMatch()) {
+        return QUrl("workbuddy://chat/" + session.session_id);
+    }
+    return {};
 }
 #endif

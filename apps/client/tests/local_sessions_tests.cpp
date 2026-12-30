@@ -41,16 +41,33 @@ void test_opencode_link_requires_a_session_id() {
     LocalSessionSummary session;
     session.source = "OpenCode";
     session.session_id = "ses_fx0003aaaaaaaaaaaaaaaaaa";
-    require(local_opencode_session_url(session).toString() == "opencode://session/ses_fx0003aaaaaaaaaaaaaaaaaa",
+    require(local_desktop_session_url(session).toString() == "opencode://session/ses_fx0003aaaaaaaaaaaaaaaaaa",
             "OpenCode should open the exact session in the desktop app");
 
     session.source = "WorkBuddy";
-    require(local_opencode_session_url(session).isEmpty(), "Other providers must not open OpenCode");
+    require(local_desktop_session_url(session).isEmpty(), "Other providers must not open OpenCode");
     session.source = "OpenCode";
     session.session_id = "draft_01945678-1234-7567-8123-123456789abc";
-    require(local_opencode_session_url(session).isEmpty(), "OpenCode drafts must not become session links");
+    require(local_desktop_session_url(session).isEmpty(), "OpenCode drafts must not become session links");
     session.session_id = "ses_example?directory=elsewhere";
-    require(local_opencode_session_url(session).isEmpty(), "An ID must not add URL parameters");
+    require(local_desktop_session_url(session).isEmpty(), "An ID must not add URL parameters");
+}
+
+void test_workbuddy_link_requires_a_local_session_uuid() {
+    LocalSessionSummary session;
+    session.source = "WorkBuddy";
+    session.session_id = "01945678-1234-7567-8123-123456789abc";
+    require(local_desktop_session_url(session).toString() == "workbuddy://chat/01945678-1234-7567-8123-123456789abc",
+            "WorkBuddy should open the exact local chat");
+
+    session.source = "OpenCode";
+    require(local_desktop_session_url(session).isEmpty(), "Other providers must not open WorkBuddy");
+    session.source = "WorkBuddy";
+    const auto uuid = session.session_id;
+    for (const auto* suffix : {"?query=1", "/other", "#next", "%2Fother", "\n"}) {
+        session.session_id = uuid + suffix;
+        require(local_desktop_session_url(session).isEmpty(), "Only an unmodified UUID may be opened");
+    }
 }
 #endif
 
@@ -441,6 +458,7 @@ int main(int argc, char* argv[]) {
 #ifdef Q_OS_WIN
         test_codex_resume_requires_a_local_rollout_id();
         test_opencode_link_requires_a_session_id();
+        test_workbuddy_link_requires_a_local_session_uuid();
 #endif
         test_sources_are_read_metadata_only_and_workbuddy_filters_remote_or_deleted_rows();
         test_index_record_conversion_is_path_free_and_uses_service_source_names();

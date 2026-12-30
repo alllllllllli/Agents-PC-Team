@@ -29,5 +29,5 @@ int import_dsh_session_backup(const QUrl& document);
 #ifdef Q_OS_WIN
 QString local_codex_resume_id(const LocalSessionSummary& session);
 QString start_local_codex_session(const QString& resume_id);
-QUrl local_opencode_session_url(const LocalSessionSummary& session);
+QUrl local_desktop_session_url(const LocalSessionSummary& session);
 #endif
