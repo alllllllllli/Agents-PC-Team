@@ -34,11 +34,13 @@ try {
     $requiredFiles = @(
         'bin/agents_pc_team_client.exe',
         'bin/Qt6Gui.dll',
+        'bin/Qt6Network.dll',
         'bin/Qt6Sql.dll',
         'bin/msvcp140.dll',
         'bin/vcruntime140.dll',
         'plugins/platforms/qwindows.dll',
-        'plugins/sqldrivers/qsqlite.dll'
+        'plugins/sqldrivers/qsqlite.dll',
+        'plugins/tls/qschannelbackend.dll'
     )
     foreach ($relativePath in $requiredFiles) {
         if (-not (Test-Path -LiteralPath (Join-Path $packageDirectory $relativePath) -PathType Leaf)) {
