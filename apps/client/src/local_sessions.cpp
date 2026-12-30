@@ -11,6 +11,14 @@
 
 #include <algorithm>
 
+#ifdef Q_OS_ANDROID
+#include <QCoreApplication>
+#include <QJniObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#endif
+
 #ifdef Q_OS_WIN
 #include <QProcess>
 #include <QRegularExpression>
@@ -20,6 +28,33 @@
 
 namespace {
 
+#ifdef Q_OS_ANDROID
+constexpr char dsh_import_class[] = "team/agentspc/DshSessionImport";
+
+void read_dsh_import(LocalSessionReadResult& result) {
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const auto data = QJniObject::callStaticObjectMethod(dsh_import_class, "read",
+        "(Landroid/content/Context;)Ljava/lang/String;", context.object());
+    const auto document = QJsonDocument::fromJson(data.toString().toUtf8());
+    if (!document.isArray()) {
+        result.warnings.push_back("无法读取已导入的 DeepSeek Harness 索引。");
+        return;
+    }
+
+    // A workspace export may contain only a subset of sessions. It cannot authorize tombstones.
+    for (const auto value : document.array()) {
+        const auto row = value.toObject();
+        const auto time = row.value("updated_at").toInteger();
+        result.sessions.push_back({
+            .source = "deepseek-harness",
+            .session_id = row.value("id").toString(),
+            .status = "已导入索引",
+            .updated_at = time,
+            .index_revision = QString("dsh-export:%1").arg(time),
+        });
+    }
+}
+#else
 void read_opencode_database(const QString& path, LocalSessionReadResult& result) {
     if (!QFileInfo::exists(path)) return;
 
@@ -110,11 +145,15 @@ void read_workbuddy_database(const QString& path, LocalSessionReadResult& result
     }
     QSqlDatabase::removeDatabase(connection_name);
 }
+#endif
 
 }  // namespace
 
 LocalSessionReadResult read_local_sessions() {
     LocalSessionReadResult result;
+#ifdef Q_OS_ANDROID
+    read_dsh_import(result);
+#else
     const auto app_data = qEnvironmentVariable("APPDATA");
     const auto user_profile = qEnvironmentVariable("USERPROFILE");
 
@@ -148,12 +187,23 @@ LocalSessionReadResult read_local_sessions() {
                 .arg(agents_pc_team::core::to_unix_milliseconds(entry.index_modified_at)),
         });
     }
+#endif
 
     std::sort(result.sessions.begin(), result.sessions.end(), [](const auto& left, const auto& right) {
         return left.updated_at > right.updated_at;
     });
     return result;
 }
+
+#ifdef Q_OS_ANDROID
+int import_dsh_session_backup(const QUrl& document) {
+    if (document.scheme() != "content") return -1;
+    const auto context = QNativeInterface::QAndroidApplication::context();
+    const auto uri = QJniObject::fromString(document.toString(QUrl::FullyEncoded));
+    return QJniObject::callStaticMethod<jint>(dsh_import_class, "importBackup",
+        "(Landroid/content/Context;Ljava/lang/String;)I", context.object(), uri.object<jstring>());
+}
+#endif
 
 #ifdef Q_OS_WIN
 QString local_codex_resume_id(const LocalSessionSummary& session) {

@@ -12,6 +12,9 @@
 #include <QDesktopServices>
 #include <QDialog>
 #include <QDir>
+#ifdef Q_OS_ANDROID
+#include <QFileDialog>
+#endif
 #include <QFutureWatcher>
 #include <QFont>
 #include <QFormLayout>
@@ -1954,7 +1957,11 @@ private:
         auto* title = new QLabel("本机会话", page);
         title->setObjectName("pageTitle");
         auto* detail = new QLabel(
+#ifdef Q_OS_ANDROID
+            "可导入 DeepSeek Harness Mobile 的工作区 ZIP 以读取会话索引。账号同步仅发送会话元数据。",
+#else
             "读取 OpenCode、WorkBuddy、Codex 和 DeepSeek Harness 的本机会话索引。此页只显示元数据，不读取会话正文。",
+#endif
             page);
         detail->setObjectName("muted");
         detail->setWordWrap(true);
@@ -2015,6 +2022,33 @@ private:
                 [this] { refresh_remote_session_indexes(); });
         layout->addWidget(session_pull_button_, 0, Qt::AlignLeft);
         layout->addWidget(refresh, 0, Qt::AlignLeft);
+#ifdef Q_OS_ANDROID
+        auto* import_dsh = new QPushButton("导入 DSH Mobile 会话索引…", page);
+        connect(import_dsh, &QPushButton::clicked, this, [this, import_dsh] {
+            const auto document = QFileDialog::getOpenFileUrl(this, "选择 DSH Mobile 工作区 ZIP");
+            if (document.isEmpty()) return;
+            import_dsh->setEnabled(false);
+            import_dsh->setText("正在导入索引…");
+            auto* watcher = new QFutureWatcher<int>(this);
+            connect(watcher, &QFutureWatcher<int>::finished, this, [this, import_dsh, watcher] {
+                const int count = watcher->result();
+                watcher->deleteLater();
+                import_dsh->setEnabled(true);
+                import_dsh->setText("导入 DSH Mobile 会话索引…");
+                if (count < 0) {
+                    QMessageBox::warning(this, "导入会话索引",
+                        "无法读取此备份。请选择 DSH Mobile 导出的本地工作区 ZIP 文件。");
+                    return;
+                }
+                QMessageBox::information(this, "导入会话索引",
+                    count == 0 ? QStringLiteral("此备份未包含可导入的会话。")
+                               : QString("已读入 %1 条会话索引。配对后可选择“扫描并同步索引”。").arg(count));
+                load_local_sessions();
+            });
+            watcher->setFuture(QtConcurrent::run([document] { return import_dsh_session_backup(document); }));
+        });
+        layout->addWidget(import_dsh, 0, Qt::AlignLeft);
+#endif
         layout->addWidget(session_state_);
         layout->addWidget(scroll_area, 1);
         return page;
