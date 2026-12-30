@@ -383,6 +383,63 @@ void test_partial_source_scan_does_not_create_false_tombstone() {
             "A partial source result must not imply that an omitted session was deleted");
 }
 
+void test_switched_services_isolate_the_same_account_and_device() {
+    QTemporaryDir directory;
+    require(directory.isValid(), "Temporary service storage should be available");
+    const QUrl original("https://team.example");
+    const QUrl other("https://team.example:8443");
+    const SessionIndexIdentity identity{"account-a", "device-a"};
+    const QVector<LocalSessionSummary> snapshot{{
+        .source = "Codex", .session_id = "session-1", .updated_at = 100, .index_revision = "rev-1",
+    }};
+
+    const auto first = session_index_storage(directory.path(), original);
+    require(!first.path.isEmpty(), "A clean installation should bind its first service automatically");
+    const auto pending = prepare_session_index_batch(first.path, identity, snapshot);
+    require(pending.ok() && pending.batch, "The first service should have an unsent batch");
+    const auto synced = apply_session_index_changes(first.path, identity.account_id, {
+        remote_change(1, remote_record(identity.account_id, "remote-device", "session-2", "rev-1")),
+    }, 1);
+    require(synced.ok(), "The first service should have an independent cursor");
+
+    const auto second = session_index_storage(directory.path(), other);
+    require(!second.path.isEmpty() && second.path != first.path, "Another port should use independent storage");
+    const auto empty = read_cached_session_indexes(second.path, identity.account_id);
+    require(empty.ok() && empty.cursor == 0 && empty.records.isEmpty(), "Cached sessions must stay on their service");
+    const auto upload = prepare_session_index_batch(second.path, identity, snapshot);
+    require(upload.ok() && upload.batch && upload.batch->device_sequence == 1
+            && upload.batch->batch_id != pending.batch->batch_id, "Another service must start a new batch");
+    require(acknowledge_session_index_batch(second.path, identity, *upload.batch),
+            "A second service should acknowledge its own batch");
+
+    const auto resumed = session_index_storage(directory.path(), QUrl("https://TEAM.example:443/"));
+    require(resumed.path == first.path, "The same service with explicit default port should resume");
+    const auto retry = prepare_session_index_batch(resumed.path, identity, {});
+    require(retry.ok() && retry.batch && retry.batch->batch_id == pending.batch->batch_id,
+            "The other service must not acknowledge this pending batch");
+    const auto cache = read_cached_session_indexes(resumed.path, identity.account_id);
+    require(cache.ok() && cache.cursor == 1 && cache.records.size() == 1, "Switching back should resume the cache");
+}
+
+void test_legacy_session_storage_requires_a_service_before_reuse() {
+    QTemporaryDir directory;
+    require(directory.isValid(), "Temporary legacy storage should be available");
+    const auto legacy = directory.filePath("session-index-outbox.sqlite");
+    const QUrl original("http://127.0.0.1:13090");
+    const QUrl other("https://team.example");
+    require(apply_session_index_changes(legacy, "account-a", {}, 17).ok(), "Create legacy cursor");
+    const auto undecided = session_index_storage(directory.path(), other);
+    require(undecided.needs_service_choice && undecided.path.isEmpty(), "Legacy data has no known destination");
+    const auto separate = session_index_storage(directory.path(), other, LegacyOutboxChoice::KeepSeparate);
+    require(!separate.path.isEmpty() && separate.path != legacy, "Keep an unrelated service separate");
+    require(session_index_storage(directory.path(), other).path == separate.path, "Remember separate service");
+    const auto adopted = session_index_storage(directory.path(), original, LegacyOutboxChoice::UseForService);
+    require(adopted.path == legacy && read_cached_session_indexes(adopted.path, "account-a").cursor == 17,
+            "Only the selected service should retain the original synchronization progress");
+    require(session_index_storage(directory.path(), other, LegacyOutboxChoice::UseForService).path == separate.path,
+            "A stale upgrade choice cannot override the existing service binding");
+}
+
 void test_remote_session_cursor_only_pages_survive_resume() {
     QTemporaryDir directory;
     require(directory.isValid(), "Temporary remote cache directory should be available");
@@ -494,6 +551,8 @@ int main(int argc, char* argv[]) {
         test_large_pending_snapshot_survives_retry_and_source_disappearing();
         test_incomplete_source_does_not_create_false_tombstone();
         test_partial_source_scan_does_not_create_false_tombstone();
+        test_switched_services_isolate_the_same_account_and_device();
+        test_legacy_session_storage_requires_a_service_before_reuse();
         test_remote_session_cursor_only_pages_survive_resume();
         test_remote_session_cache_is_account_scoped_and_applies_changes_atomically();
     } catch (const std::exception& error) {

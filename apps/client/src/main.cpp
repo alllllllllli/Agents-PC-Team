@@ -271,6 +271,13 @@ public:
         task_actor_input_->setText(settings.value("coordination/taskActor").toString());
         session_account_input_->setText(settings.value("sessionIndex/accountId").toString());
         session_device_input_->setText(settings.value("sessionIndex/deviceId").toString());
+        for (auto* input : {endpoint_input_, session_account_input_, session_device_input_, session_token_input_}) {
+            connect(input, &QLineEdit::textChanged, this, [this] {
+                if (!session_list_->showing_remote_records()) return;
+                session_list_->set_records(QVector<LocalSessionSummary>{});
+                set_session_sync_state("连接信息已更新，请重新获取跨设备索引。", false);
+            });
+        }
         connect(session_token_input_, &QLineEdit::textChanged, this, [this](const QString& token) {
             credential_endpoint_ = token.trimmed().isEmpty() ? QUrl{} : device_service_url(endpoint_input_->text());
             clear_team_roster();
@@ -2086,6 +2093,7 @@ private:
         SessionIndexIdentity identity;
         QUrl endpoint;
         QByteArray token;
+        QString database_path;
     };
 
     std::optional<SessionConnection> start_session_sync() {
@@ -2107,12 +2115,30 @@ private:
             return std::nullopt;
         }
 
+        const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
+        auto storage = session_index_storage(directory, endpoint);
+        if (storage.needs_service_choice) {
+            const auto answer = QMessageBox::question(this, "确认旧版索引所属服务",
+                QString("旧版本没有记录服务地址。原有会话缓存和待发批次属于 %1 吗？\n"
+                        "选择“是”会继续原同步进度。选择“否”会为此地址单独建立索引，保留原数据。")
+                    .arg(endpoint.toString()),
+                QMessageBox::Yes | QMessageBox::No | QMessageBox::Cancel, QMessageBox::Cancel);
+            if (answer == QMessageBox::Cancel) return std::nullopt;
+            storage = session_index_storage(directory, endpoint, answer == QMessageBox::Yes
+                ? LegacyOutboxChoice::UseForService : LegacyOutboxChoice::KeepSeparate);
+        }
+        if (storage.path.isEmpty()) {
+            set_session_sync_state("无法打开此服务的会话索引。 " + storage.error, true);
+            return std::nullopt;
+        }
+        const SessionConnection connection{{account_id, device_id}, endpoint, token, storage.path};
+        if (!check_session_connection(connection)) return std::nullopt;
         QSettings settings;
         settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
         settings.setValue("sessionIndex/accountId", account_id);
         settings.setValue("sessionIndex/deviceId", device_id);
         set_session_busy(true);
-        return SessionConnection{{account_id, device_id}, endpoint, token};
+        return connection;
     }
 
     void fail_session_sync(const QString& message) {
@@ -2136,18 +2162,13 @@ private:
         const auto connection = start_session_sync();
         if (!connection) return;
         set_session_sync_state("正在读取已缓存的跨设备索引…", false);
-        const auto cached = read_cached_session_indexes(session_outbox_path(), connection->identity.account_id);
+        const auto cached = read_cached_session_indexes(connection->database_path, connection->identity.account_id);
         if (!cached.ok()) {
             fail_session_sync(cached.error);
             return;
         }
         session_list_->set_records(cached.records);
         pull_session_index_page(*connection, cached.cursor, {});
-    }
-
-    QString session_outbox_path() const {
-        return QDir(QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation))
-            .filePath("session-index-outbox.sqlite");
     }
 
     void set_session_sync_state(const QString& message, bool is_error) {
@@ -2173,14 +2194,14 @@ private:
     void upload_next_session_batch(const SessionConnection& connection, const LocalSessionReadResult& scan) {
         // Drain any older outbox first, then reconcile this same scan until it has no changes.
         const auto pending = prepare_session_index_batch(
-            session_outbox_path(), connection.identity, scan.sessions, scan.available_sources);
+            connection.database_path, connection.identity, scan.sessions, scan.available_sources);
         if (!pending.ok()) {
             fail_session_sync(pending.error);
             return;
         }
         if (!pending.batch) {
             const auto cached = read_cached_session_indexes(
-                session_outbox_path(), connection.identity.account_id, SessionCacheRead::CursorOnly);
+                connection.database_path, connection.identity.account_id, SessionCacheRead::CursorOnly);
             if (!cached.ok()) {
                 fail_session_sync(cached.error);
                 return;
@@ -2210,7 +2231,7 @@ private:
                 return;
             }
             QString error;
-            if (!acknowledge_session_index_batch(session_outbox_path(), connection.identity, batch, &error)) {
+            if (!acknowledge_session_index_batch(connection.database_path, connection.identity, batch, &error)) {
                 fail_session_sync("服务已接受此批次，但本机确认记录未能保存。再次同步会安全重放该批次。 " + error);
                 return;
             }
@@ -2264,7 +2285,7 @@ private:
                 return;
             }
             const auto cached_page = apply_session_index_changes(
-                session_outbox_path(), account_id, changes, next_cursor,
+                connection.database_path, account_id, changes, next_cursor,
                 has_more ? SessionCacheRead::CursorOnly : SessionCacheRead::WithRecords);
             if (!cached_page.ok()) {
                 fail_session_sync(cached_page.error);

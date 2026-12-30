@@ -16,6 +16,9 @@ public:
 
     using Records = std::variant<QVector<LocalSessionSummary>, QVector<RemoteSessionIndexRecord>>;
     void set_records(Records records);
+    bool showing_remote_records() const {
+        return std::holds_alternative<QVector<RemoteSessionIndexRecord>>(records_);
+    }
 
 private:
     void show_page(qsizetype page);

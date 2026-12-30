@@ -14,6 +14,18 @@ struct SessionIndexIdentity {
     QString device_id;
 };
 
+enum class LegacyOutboxChoice { Undecided, UseForService, KeepSeparate };
+
+struct SessionIndexStorage {
+    QString path;
+    QString error;
+    bool needs_service_choice{};
+};
+
+SessionIndexStorage session_index_storage(
+    const QString& directory, QUrl endpoint,
+    LegacyOutboxChoice choice = LegacyOutboxChoice::Undecided);
+
 struct SessionIndexBatch {
     QString batch_id;
     quint64 device_sequence{};

@@ -1,5 +1,6 @@
 #include "session_index_sync.hpp"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QDateTime>
 #include <QFileInfo>
@@ -188,6 +189,56 @@ void load_cached_records(QSqlQuery& query, const QString& account_id, SessionInd
 }
 
 }  // namespace
+
+SessionIndexStorage session_index_storage(
+    const QString& directory, QUrl endpoint, LegacyOutboxChoice choice) {
+    if (directory.isEmpty() || !endpoint.isValid() || endpoint.host().isEmpty()
+        || (endpoint.scheme() != "https" && endpoint.scheme() != "http")) {
+        return {.error = "会话索引存储目录或服务地址无效。"};
+    }
+    if (endpoint.port() == (endpoint.scheme() == "https" ? 443 : 80)) endpoint.setPort(-1);
+    const auto origin = endpoint.toEncoded(
+        QUrl::RemoveUserInfo | QUrl::RemovePath | QUrl::RemoveQuery | QUrl::RemoveFragment);
+    const auto key = QString::fromLatin1(QCryptographicHash::hash(origin, QCryptographicHash::Sha256).toHex());
+    const QDir root(directory);
+    const auto primary = root.filePath("session-index-outbox.sqlite");
+    const auto separate = root.filePath("session-index-" + key + ".sqlite");
+
+    // The original SQLite file has no service identity. Bind its contents once;
+    // never guess the destination of a queued batch from editable settings.
+    OutboxDatabase outbox(primary);
+    if (!outbox.is_open()) return {.error = outbox.error()};
+    QSqlQuery query(outbox.database());
+    if (!query.exec("CREATE TABLE IF NOT EXISTS session_sync_services ("
+                    "service_key TEXT PRIMARY KEY, use_primary INTEGER NOT NULL)")
+        || !query.exec("BEGIN IMMEDIATE")) {
+        return {.error = query.lastError().text()};
+    }
+    QString error;
+    if (!bind_and_exec(query, "SELECT use_primary FROM session_sync_services WHERE service_key = ?",
+                       {key}, &error)) {
+        return {.error = error};
+    }
+    if (query.next()) return {.path = query.value(0).toBool() ? primary : separate};
+    if (!query.exec("SELECT EXISTS(SELECT 1 FROM session_sync_services WHERE use_primary = 1), "
+                    "EXISTS(SELECT 1 FROM session_sync_state) OR EXISTS(SELECT 1 FROM session_sync_pending) "
+                    "OR EXISTS(SELECT 1 FROM session_sync_known) OR EXISTS(SELECT 1 FROM session_sync_remote) "
+                    "OR EXISTS(SELECT 1 FROM session_sync_remote_cursor)") || !query.next()) {
+        return {.error = query.lastError().text()};
+    }
+    if (query.value(0).toBool() || QFileInfo::exists(separate)) return {.path = separate};
+    if (query.value(1).toBool() && choice == LegacyOutboxChoice::Undecided) {
+        return {.needs_service_choice = true};
+    }
+    query.finish();
+    const bool use_primary = choice != LegacyOutboxChoice::KeepSeparate;
+    if (!bind_and_exec(query, "INSERT INTO session_sync_services VALUES (?, ?)",
+                       {key, use_primary}, &error)) {
+        return {.error = error};
+    }
+    if (!query.exec("COMMIT")) return {.error = query.lastError().text()};
+    return {.path = use_primary ? primary : separate};
+}
 
 QJsonObject SessionIndexBatch::to_json() const {
     return {
