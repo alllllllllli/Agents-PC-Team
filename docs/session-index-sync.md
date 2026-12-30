@@ -45,6 +45,10 @@ In the Windows Qt test at `edfb293`, a single scan included 1,500 synthetic Open
 
 ## Revision and incremental sync
 
+The client keeps a separate SQLite cache and upload queue for each coordination service. Switching the scheme, host, or port clears the displayed remote cards. Switching back resumes that service's cursor and pending uploads. An explicit default port and an omitted default port identify the same service.
+
+Older installations may have a queue with no recorded service address. At the first sync, check the address in **确认旧版索引所属服务**. Choose **Yes** to resume those uploads and cached records at that address, **No** to start separately and keep the old data for another address, or **Cancel** to defer the choice. A fresh installation associates the first service automatically.
+
 The C++ client uses file size and modification time as a revision hint for Windows file indexes. SQLite sources use session update time and state, and Android imports use the ZIP entry modification time. Both use size `0`. Titles, local paths, and transcripts stay on the source device.
 
 **扫描并同步索引** takes one local snapshot. The client finishes pending uploads for that account and device, compares the snapshot with acknowledged records, and uploads all changes before pulling account updates. **更新跨设备索引** reads the account cache and fetches changes in pages of up to 500 records. The client commits each validated page and its cursor together.
