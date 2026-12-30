@@ -52,6 +52,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <array>
+#include <optional>
 
 namespace {
 
@@ -2023,18 +2024,18 @@ private:
         layout->addWidget(session_pull_button_, 0, Qt::AlignLeft);
         layout->addWidget(refresh, 0, Qt::AlignLeft);
 #ifdef Q_OS_ANDROID
-        auto* import_dsh = new QPushButton("导入 DSH Mobile 会话索引…", page);
-        connect(import_dsh, &QPushButton::clicked, this, [this, import_dsh] {
+        session_import_ = new QPushButton("导入 DSH Mobile 会话索引…", page);
+        connect(session_import_, &QPushButton::clicked, this, [this] {
             const auto document = QFileDialog::getOpenFileUrl(this, "选择 DSH Mobile 工作区 ZIP");
             if (document.isEmpty()) return;
-            import_dsh->setEnabled(false);
-            import_dsh->setText("正在导入索引…");
+            set_session_busy(true);
+            session_import_->setText("正在导入索引…");
             auto* watcher = new QFutureWatcher<int>(this);
-            connect(watcher, &QFutureWatcher<int>::finished, this, [this, import_dsh, watcher] {
+            connect(watcher, &QFutureWatcher<int>::finished, this, [this, watcher] {
                 const int count = watcher->result();
                 watcher->deleteLater();
-                import_dsh->setEnabled(true);
-                import_dsh->setText("导入 DSH Mobile 会话索引…");
+                set_session_busy(false);
+                session_import_->setText("导入 DSH Mobile 会话索引…");
                 if (count < 0) {
                     QMessageBox::warning(this, "导入会话索引",
                         "无法读取此备份。请选择 DSH Mobile 导出的本地工作区 ZIP 文件。");
@@ -2047,22 +2048,30 @@ private:
             });
             watcher->setFuture(QtConcurrent::run([document] { return import_dsh_session_backup(document); }));
         });
-        layout->addWidget(import_dsh, 0, Qt::AlignLeft);
+        layout->addWidget(session_import_, 0, Qt::AlignLeft);
 #endif
         layout->addWidget(session_state_);
         layout->addWidget(scroll_area, 1);
         return page;
     }
 
+    void set_session_busy(bool busy) {
+        session_refresh_->setEnabled(!busy);
+        session_sync_button_->setEnabled(!busy);
+        session_pull_button_->setEnabled(!busy);
+#ifdef Q_OS_ANDROID
+        session_import_->setEnabled(!busy);
+#endif
+    }
+
     void load_local_sessions() {
-        if (session_scan_running_) return;
+        if (!session_refresh_->isEnabled()) return;
 
         while (auto* item = session_cards_layout_->takeAt(0)) {
             if (auto* widget = item->widget()) widget->deleteLater();
             delete item;
         }
-        session_scan_running_ = true;
-        session_refresh_->setEnabled(false);
+        set_session_busy(true);
         session_state_->setText("正在扫描本机会话索引…");
         session_state_->setStyleSheet(QString());
 
@@ -2117,48 +2126,73 @@ private:
                     session_state_->setText(status_parts.join("\n"));
                     session_state_->setStyleSheet(
                         result.warnings.isEmpty() ? QString() : "color: #825b12;");
-                    session_scan_running_ = false;
-                    session_refresh_->setEnabled(true);
+                    set_session_busy(false);
                     watcher->deleteLater();
                 });
         watcher->setFuture(QtConcurrent::run([] { return read_local_sessions(); }));
     }
 
-    void refresh_remote_session_indexes() {
-        if (active_session_pull_request_ != nullptr || active_session_sync_request_ != nullptr) return;
+    struct SessionConnection {
+        SessionIndexIdentity identity;
+        QUrl endpoint;
+        QByteArray token;
+    };
+
+    std::optional<SessionConnection> start_session_sync() {
+        if (!session_sync_button_->isEnabled()) return std::nullopt;
         const auto account_id = session_account_input_->text().trimmed();
         const auto device_id = session_device_input_->text().trimmed();
-        const auto token = session_token_input_->text().trimmed();
+        const auto token = session_token_input_->text().trimmed().toUtf8();
         const auto endpoint = device_service_url(endpoint_input_->text());
         if (endpoint.isEmpty()) {
             set_session_sync_state("请填写有效的协调服务地址。远程同步需要 HTTPS。", true);
-            return;
+            return std::nullopt;
         }
         if (account_id.isEmpty() || device_id.isEmpty() || token.isEmpty()) {
             set_session_sync_state("请填写账号标识、设备标识和此设备的 session-index 凭证。", true);
-            return;
+            return std::nullopt;
         }
         if (endpoint != credential_endpoint_) {
             set_session_sync_state("服务地址已更改。请重新输入该服务的设备凭证。", true);
-            return;
+            return std::nullopt;
         }
 
         QSettings settings;
         settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
         settings.setValue("sessionIndex/accountId", account_id);
         settings.setValue("sessionIndex/deviceId", device_id);
-        session_sync_button_->setEnabled(false);
-        session_pull_button_->setEnabled(false);
+        set_session_busy(true);
+        return SessionConnection{{account_id, device_id}, endpoint, token};
+    }
+
+    void fail_session_sync(const QString& message) {
+        set_session_sync_state(message, true);
+        set_session_busy(false);
+    }
+
+    bool check_session_connection(const SessionConnection& connection) {
+        if (connection.endpoint == credential_endpoint_
+            && connection.endpoint == device_service_url(endpoint_input_->text())
+            && connection.identity.account_id == session_account_input_->text().trimmed()
+            && connection.identity.device_id == session_device_input_->text().trimmed()
+            && connection.token == session_token_input_->text().trimmed().toUtf8()) {
+            return true;
+        }
+        fail_session_sync("服务地址、账号或设备凭证已更改，请重新同步。");
+        return false;
+    }
+
+    void refresh_remote_session_indexes() {
+        const auto connection = start_session_sync();
+        if (!connection) return;
         set_session_sync_state("正在读取已缓存的跨设备索引…", false);
-        const auto cached = read_cached_session_indexes(session_outbox_path(), account_id);
+        const auto cached = read_cached_session_indexes(session_outbox_path(), connection->identity.account_id);
         if (!cached.ok()) {
-            set_session_sync_state(cached.error, true);
-            session_sync_button_->setEnabled(true);
-            session_pull_button_->setEnabled(true);
+            fail_session_sync(cached.error);
             return;
         }
         show_remote_session_indexes(cached.records, cached.cursor, "正在检查服务端索引变更…");
-        pull_session_index_page(endpoint, account_id, token.toUtf8(), cached.cursor);
+        pull_session_index_page(*connection, cached.cursor, {});
     }
 
     void show_remote_session_indexes(
@@ -2209,177 +2243,92 @@ private:
     }
 
     void sync_local_session_indexes() {
-        if (active_session_sync_request_ != nullptr || active_session_pull_request_ != nullptr
-            || session_scan_running_) return;
-        SessionIndexIdentity identity{
-            session_account_input_->text().trimmed(),
-            session_device_input_->text().trimmed(),
-        };
-        const auto endpoint_text = endpoint_input_->text().trimmed();
-        const auto endpoint = device_service_url(endpoint_text);
-        if (endpoint.isEmpty()) {
-            set_session_sync_state("请填写有效的协调服务地址。远程同步需要 HTTPS。", true);
-            return;
-        }
-        const auto token = session_token_input_->text().trimmed().toUtf8();
-        if (identity.account_id.isEmpty() || identity.device_id.isEmpty() || token.isEmpty()) {
-            set_session_sync_state("请填写账号标识、设备标识和此设备的 session-index 凭证。", true);
-            return;
-        }
-        if (endpoint != credential_endpoint_) {
-            set_session_sync_state("服务地址已更改。请重新输入该服务的设备凭证。", true);
-            return;
-        }
-
-        QSettings settings;
-        settings.setValue("coordination/endpoint", endpoint_text);
-        settings.setValue("sessionIndex/accountId", identity.account_id);
-        settings.setValue("sessionIndex/deviceId", identity.device_id);
-        session_sync_button_->setEnabled(false);
-        session_pull_button_->setEnabled(false);
+        const auto connection = start_session_sync();
+        if (!connection) return;
         set_session_sync_state("正在扫描本机会话索引…", false);
 
         auto* watcher = new QFutureWatcher<LocalSessionReadResult>(this);
         connect(watcher, &QFutureWatcher<LocalSessionReadResult>::finished, this,
-                [this, watcher, identity, endpoint, token] {
-                    const auto scan = watcher->result();
-                    watcher->deleteLater();
-                    if (!scan.warnings.isEmpty()) {
-                        set_session_sync_state(
-                            "本机索引未能完整读取。为避免将不完整快照解释为删除，本次未同步。 "
-                            + scan.warnings.join(" "), true);
-                        session_sync_button_->setEnabled(true);
-                        session_pull_button_->setEnabled(true);
-                        return;
-                    }
-
-                    const auto pending = prepare_session_index_batch(
-                        session_outbox_path(), identity, scan.sessions, scan.available_sources);
-                    if (!pending.ok()) {
-                        set_session_sync_state(pending.error, true);
-                        session_sync_button_->setEnabled(true);
-                        session_pull_button_->setEnabled(true);
-                        return;
-                    }
-                    if (!pending.batch) {
-                        const auto cached = read_cached_session_indexes(
-                            session_outbox_path(), identity.account_id);
-                        if (!cached.ok()) {
-                            set_session_sync_state(cached.error, true);
-                            session_sync_button_->setEnabled(true);
-                            session_pull_button_->setEnabled(true);
-                            return;
-                        }
-                        session_sync_button_->setEnabled(false);
-                        pull_session_index_page(endpoint, identity.account_id, token, cached.cursor);
-                        return;
-                    }
-
-                    auto request = device_request(endpoint, "/session-index/sync", token);
-                    request.setTransferTimeout(15000);
-                    set_session_sync_state(
-                        QString("正在同步 %1 条索引记录…")
-                            .arg(QString::number(pending.batch->sessions.size())), false);
-                    auto* reply = network_->post(
-                        request, QJsonDocument(pending.batch->to_json()).toJson(QJsonDocument::Compact));
-                    active_session_sync_request_ = reply;
-                    connect(reply, &QNetworkReply::finished, this,
-                            [this, reply, identity, endpoint, token, batch = *pending.batch] {
-                        if (active_session_sync_request_ != reply) {
-                            reply->deleteLater();
-                            return;
-                        }
-                        active_session_sync_request_ = nullptr;
-                        const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                        const auto payload = reply->readAll();
-                        const auto network_error = reply->error();
-                        const auto network_message = reply->errorString();
-                        reply->deleteLater();
-                        QJsonParseError parse_error;
-                        const auto document = QJsonDocument::fromJson(payload, &parse_error);
-                        const auto response = document.isObject() ? document.object() : QJsonObject{};
-                        if (network_error != QNetworkReply::NoError || status < 200 || status >= 300
-                            || parse_error.error != QJsonParseError::NoError
-                            || !response.value("ok").toBool()
-                            || response.value("batch_id").toString() != batch.batch_id
-                            || response.value("device_sequence").toVariant().toULongLong()
-                                != batch.device_sequence) {
-                            set_session_sync_state(
-                                QString("同步未确认，待发批次已保留，可安全重试（HTTP %1）：%2")
-                                    .arg(status).arg(network_message), true);
-                            session_sync_button_->setEnabled(true);
-                            session_pull_button_->setEnabled(true);
-                            return;
-                        }
-                        QString error;
-                        if (!acknowledge_session_index_batch(
-                                session_outbox_path(), identity, batch, &error)) {
-                            set_session_sync_state(
-                                "服务已接受此批次，但本机确认记录未能保存。再次同步会安全重放该批次。 "
-                                    + error,
-                                true);
-                            session_sync_button_->setEnabled(true);
-                            session_pull_button_->setEnabled(true);
-                            return;
-                        }
-                        const auto cached = read_cached_session_indexes(
-                            session_outbox_path(), identity.account_id);
-                        if (!cached.ok()) {
-                            set_session_sync_state(cached.error, true);
-                            session_sync_button_->setEnabled(true);
-                            session_pull_button_->setEnabled(true);
-                            return;
-                        }
-                        pull_session_index_page(endpoint, identity.account_id, token, cached.cursor);
-                    });
-                });
+                [this, watcher, connection = *connection] {
+            const auto scan = watcher->result();
+            watcher->deleteLater();
+            if (check_session_connection(connection)) upload_next_session_batch(connection, scan);
+        });
         watcher->setFuture(QtConcurrent::run([] { return read_local_sessions(); }));
     }
 
+    void upload_next_session_batch(const SessionConnection& connection, const LocalSessionReadResult& scan) {
+        // Drain any older outbox first, then reconcile this same scan until it has no changes.
+        const auto pending = prepare_session_index_batch(
+            session_outbox_path(), connection.identity, scan.sessions, scan.available_sources);
+        if (!pending.ok()) {
+            fail_session_sync(pending.error);
+            return;
+        }
+        if (!pending.batch) {
+            const auto cached = read_cached_session_indexes(
+                session_outbox_path(), connection.identity.account_id);
+            if (!cached.ok()) {
+                fail_session_sync(cached.error);
+                return;
+            }
+            pull_session_index_page(connection, cached.cursor, scan.warnings);
+            return;
+        }
+
+        auto request = device_request(connection.endpoint, "/session-index/sync", connection.token);
+        request.setTransferTimeout(15000);
+        set_session_sync_state(
+            QString("正在同步 %2 条索引记录（批次序号 %1）…")
+                .arg(pending.batch->device_sequence).arg(pending.batch->sessions.size()), false);
+        auto* reply = network_->post(
+            request, QJsonDocument(pending.batch->to_json()).toJson(QJsonDocument::Compact));
+        connect(reply, &QNetworkReply::finished, this, [this, reply, connection, scan, batch = *pending.batch] {
+            const auto result = read_device_reply(reply);
+            if (!check_session_connection(connection)) return;
+            const auto& response = result.body;
+            if (!result.error.isEmpty() || !response.value("ok").toBool()
+                || response.value("account_id").toString() != connection.identity.account_id
+                || response.value("device_id").toString() != connection.identity.device_id
+                || response.value("batch_id").toString() != batch.batch_id
+                || response.value("accepted_records").toInteger(-1) != batch.sessions.size()
+                || response.value("device_sequence").toInteger(-1) != static_cast<qint64>(batch.device_sequence)) {
+                fail_session_sync("同步未确认，待发批次已保留，可安全重试。 " + result.error);
+                return;
+            }
+            QString error;
+            if (!acknowledge_session_index_batch(session_outbox_path(), connection.identity, batch, &error)) {
+                fail_session_sync("服务已接受此批次，但本机确认记录未能保存。再次同步会安全重放该批次。 " + error);
+                return;
+            }
+            upload_next_session_batch(connection, scan);
+        });
+    }
+
     void pull_session_index_page(
-        QUrl endpoint,
-        const QString& account_id,
-        const QByteArray& token,
-        quint64 cursor) {
-        endpoint.setPath("/session-index/changes");
+        const SessionConnection& connection,
+        quint64 cursor,
+        const QStringList& warnings) {
+        auto request = device_request(connection.endpoint, "/session-index/changes", connection.token);
+        auto url = request.url();
         QUrlQuery query;
         query.addQueryItem("cursor", QString::number(cursor));
         query.addQueryItem("limit", "500");
-        endpoint.setQuery(query);
-        QNetworkRequest request(endpoint);
+        url.setQuery(query);
+        request.setUrl(url);
         request.setTransferTimeout(15000);
-        request.setAttribute(QNetworkRequest::RedirectPolicyAttribute, QNetworkRequest::ManualRedirectPolicy);
-        request.setRawHeader("Accept", "application/json");
-        request.setRawHeader("x-team-device-token", token);
         set_session_sync_state(
-            QString("正在拉取跨设备索引变更（游标 %1）…").arg(QString::number(cursor)), false);
+            QString("正在拉取跨设备索引变更（游标 %1）…").arg(cursor), false);
         auto* reply = network_->get(request);
-        active_session_pull_request_ = reply;
-        connect(reply, &QNetworkReply::finished, this,
-                [this, reply, endpoint, account_id, token, cursor] {
-            if (active_session_pull_request_ != reply) {
-                reply->deleteLater();
+        connect(reply, &QNetworkReply::finished, this, [this, reply, connection, cursor, warnings] {
+            const auto result = read_device_reply(reply);
+            if (!check_session_connection(connection)) return;
+            if (!result.error.isEmpty()) {
+                fail_session_sync("跨设备索引读取失败，已保留上次成功同步的进度。 " + result.error);
                 return;
             }
-            active_session_pull_request_ = nullptr;
-            const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-            const auto payload = reply->readAll();
-            const auto network_error = reply->error();
-            const auto network_message = reply->errorString();
-            reply->deleteLater();
-            QJsonParseError parse_error;
-            const auto document = QJsonDocument::fromJson(payload, &parse_error);
-            if (network_error != QNetworkReply::NoError || status < 200 || status >= 300
-                || parse_error.error != QJsonParseError::NoError || !document.isObject()) {
-                set_session_sync_state(
-                    QString("跨设备索引读取失败（HTTP %1）：%2。已缓存游标未推进，可安全重试。")
-                        .arg(status).arg(network_message), true);
-                session_sync_button_->setEnabled(true);
-                session_pull_button_->setEnabled(true);
-                return;
-            }
-
-            const auto response = document.object();
+            const auto& response = result.body;
+            const auto& account_id = connection.identity.account_id;
             const auto response_cursor_value = response.value("cursor");
             const auto watermark_value = response.value("high_watermark");
             const auto response_cursor = response_cursor_value.toDouble(-1);
@@ -2391,47 +2340,38 @@ private:
                 || watermark < response_cursor || watermark > 9007199254740991.0
                 || std::floor(response_cursor) != response_cursor || std::floor(watermark) != watermark
                 || !response.value("has_more").isBool()) {
-                set_session_sync_state("服务端分页响应账号或游标不匹配，已拒绝应用。", true);
-                session_sync_button_->setEnabled(true);
-                session_pull_button_->setEnabled(true);
+                fail_session_sync("服务端分页响应账号或游标不匹配，已拒绝应用。");
                 return;
             }
             const auto next_cursor = static_cast<quint64>(response_cursor);
             const auto changes = response.value("changes").toArray();
             if (response.value("has_more").toBool()
                 && (changes.isEmpty() || next_cursor <= cursor)) {
-                set_session_sync_state("服务端分页游标未前进，停止拉取以等待安全重试。", true);
-                session_sync_button_->setEnabled(true);
-                session_pull_button_->setEnabled(true);
+                fail_session_sync("服务端分页游标未前进，停止拉取以等待安全重试。");
                 return;
             }
             const auto cached_page = apply_session_index_changes(
                 session_outbox_path(), account_id, changes, next_cursor);
             if (!cached_page.ok()) {
-                set_session_sync_state(cached_page.error, true);
-                session_sync_button_->setEnabled(true);
-                session_pull_button_->setEnabled(true);
+                fail_session_sync(cached_page.error);
                 return;
             }
-            show_remote_session_indexes(cached_page.records, cached_page.cursor, {});
             if (response.value("has_more").toBool()) {
-                pull_session_index_page(
-                    endpoint, account_id, token, next_cursor);
+                pull_session_index_page(connection, next_cursor, warnings);
                 return;
             }
-            set_session_sync_state(
-                QString("跨设备索引已更新，现有 %1 条记录，服务端游标 %2。")
-                    .arg(cached_page.records.size()).arg(QString::number(cached_page.cursor)), false);
-            session_sync_button_->setEnabled(true);
-            session_pull_button_->setEnabled(true);
+            auto summary = QString("跨设备索引已更新，现有 %1 条记录，服务端游标 %2。")
+                               .arg(cached_page.records.size()).arg(cached_page.cursor);
+            if (!warnings.isEmpty()) summary += "\n" + warnings.join("\n");
+            show_remote_session_indexes(cached_page.records, cached_page.cursor, summary);
+            if (!warnings.isEmpty()) session_state_->setStyleSheet("color: #825b12;");
+            set_session_busy(false);
         });
     }
 
     QNetworkAccessManager* network_{};
     QPointer<QNetworkReply> active_task_write_request_{};
     QNetworkReply* active_task_request_{};
-    QNetworkReply* active_session_sync_request_{};
-    QNetworkReply* active_session_pull_request_{};
     QLineEdit* endpoint_input_{};
     QLineEdit* token_input_{};
     QLineEdit* task_actor_input_{};
@@ -2463,7 +2403,9 @@ private:
     QLineEdit* session_account_input_{};
     QLineEdit* session_device_input_{};
     QLineEdit* session_token_input_{};
-    bool session_scan_running_{};
+#ifdef Q_OS_ANDROID
+    QPushButton* session_import_{};
+#endif
     QBoxLayout* root_layout_{};
     QFrame* navigation_{};
     QComboBox* mobile_page_selector_{};
