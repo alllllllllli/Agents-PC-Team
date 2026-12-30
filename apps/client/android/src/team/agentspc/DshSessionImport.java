@@ -87,8 +87,14 @@ public final class DshSessionImport {
             if (input.read() != -1) throw new IOException("Invalid backup manifest size");
             manifest = new JSONObject(new String(data, StandardCharsets.UTF_8));
         }
-        if (manifest.getInt("schemaVersion") != 2 || manifest.getString("engineVersion").isEmpty()
-                || manifest.getJSONObject("counts").getInt("sessions") < 0) {
+        // JSONObject's typed getters coerce strings and truncate fractional numbers.
+        if (!Integer.valueOf(2).equals(manifest.get("schemaVersion"))) {
+            throw new IOException("Unsupported backup version");
+        }
+        Object engine = manifest.get("engineVersion");
+        Object count = manifest.getJSONObject("counts").get("sessions");
+        if (!(engine instanceof String) || ((String) engine).trim().isEmpty()
+                || !(count instanceof Integer) || (int) count < 0) {
             throw new IOException("Unsupported backup manifest");
         }
 
