@@ -144,6 +144,33 @@ QString record_id(const QJsonObject& record) {
     return record.value("id").toString();
 }
 
+// The service limits both the number of records and the UTF-8 JSON request body.
+// Keep the entire snapshot in SQLite until its individual parts are acknowledged.
+SessionIndexBatch next_request(const SessionIndexBatch& pending) {
+    constexpr qsizetype max_body_bytes = 1024 * 1024;
+    constexpr qsizetype max_records = 5000;
+    SessionIndexBatch request{pending.batch_id, pending.device_sequence, {}};
+    auto bytes = QJsonDocument(request.to_json()).toJson(QJsonDocument::Compact).size();
+    for (const auto& record : pending.sessions) {
+        const auto size = QJsonDocument(record.toObject()).toJson(QJsonDocument::Compact).size();
+        const auto separator = request.sessions.isEmpty() ? 0 : 1;
+        if (bytes + size + separator > max_body_bytes || request.sessions.size() == max_records) break;
+        request.sessions.push_back(record);
+        bytes += size + separator;
+    }
+    return request;
+}
+
+bool save_pending(QSqlQuery& query, const SessionIndexIdentity& identity,
+                  const SessionIndexBatch& pending, QString* error) {
+    return bind_and_exec(query,
+        "INSERT INTO session_sync_pending(account_id, device_id, batch_id, device_sequence, payload_json) "
+        "VALUES (?, ?, ?, ?, ?)",
+        {identity.account_id, identity.device_id, pending.batch_id,
+         static_cast<qulonglong>(pending.device_sequence),
+         QJsonDocument(pending.to_json()).toJson(QJsonDocument::Compact)}, error);
+}
+
 }  // namespace
 
 QJsonObject SessionIndexBatch::to_json() const {
@@ -233,17 +260,17 @@ SessionIndexOutboxResult prepare_session_index_batch(
     if (query.next()) {
         QJsonParseError parse_error;
         const auto document = QJsonDocument::fromJson(query.value(2).toByteArray(), &parse_error);
-        if (parse_error.error != QJsonParseError::NoError || !document.isObject()) {
+        const auto sessions_to_send = document.object().value("sessions").toArray();
+        if (parse_error.error != QJsonParseError::NoError || sessions_to_send.isEmpty()) {
             result.error = "本机待发会话批次损坏，无法安全重试。";
             rollback();
             return result;
         }
-        const auto body = document.object();
-        result.batch = SessionIndexBatch{
+        result.batch = next_request({
             .batch_id = query.value(0).toString(),
             .device_sequence = query.value(1).toULongLong(),
-            .sessions = body.value("sessions").toArray(),
-        };
+            .sessions = sessions_to_send,
+        });
         query.finish();
         if (!database.commit()) result.error = database.lastError().text();
         else committed = true;
@@ -311,8 +338,6 @@ SessionIndexOutboxResult prepare_session_index_batch(
         changed.push_back(tombstone);
     }
 
-    while (changed.size() > 5000) changed.removeLast();
-
     if (changed.isEmpty()) {
         if (!database.commit()) result.error = database.lastError().text();
         else committed = true;
@@ -336,23 +361,13 @@ SessionIndexOutboxResult prepare_session_index_batch(
         return result;
     }
     const auto sequence = query.value(0).toULongLong();
-    const auto batch_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
-    const QJsonObject payload{
-        {"batch_id", batch_id},
-        {"device_sequence", static_cast<double>(sequence)},
-        {"sessions", changed},
-    };
-    if (!bind_and_exec(query,
-            "INSERT INTO session_sync_pending(account_id, device_id, batch_id, device_sequence, payload_json) "
-            "VALUES (?, ?, ?, ?, ?)",
-            {identity.account_id, identity.device_id, batch_id,
-             static_cast<qulonglong>(sequence), QJsonDocument(payload).toJson(QJsonDocument::Compact)},
-            &result.error)) {
+    const SessionIndexBatch pending{QUuid::createUuid().toString(QUuid::WithoutBraces), sequence, changed};
+    if (!save_pending(query, identity, pending, &result.error)) {
         rollback();
         return result;
     }
 
-    result.batch = SessionIndexBatch{batch_id, sequence, changed};
+    result.batch = next_request(pending);
     if (!database.commit()) result.error = database.lastError().text();
     else committed = true;
     rollback();
@@ -377,7 +392,7 @@ bool acknowledge_session_index_batch(
     }
     QSqlQuery query(database);
     if (!bind_and_exec(query,
-            "SELECT batch_id, device_sequence FROM session_sync_pending "
+            "SELECT batch_id, device_sequence, payload_json FROM session_sync_pending "
             "WHERE account_id = ? AND device_id = ?",
             {identity.account_id, identity.device_id}, error)) {
         database.rollback();
@@ -389,7 +404,15 @@ bool acknowledge_session_index_batch(
         database.rollback();
         return false;
     }
+    const auto queued = QJsonDocument::fromJson(query.value(2).toByteArray())
+                            .object().value("sessions").toArray();
     query.finish();
+    if (batch.sessions.isEmpty()
+        || next_request({batch.batch_id, batch.device_sequence, queued}).sessions != batch.sessions) {
+        set_error(error, "服务确认的会话记录与本机待发记录不匹配。");
+        database.rollback();
+        return false;
+    }
 
     for (const auto& value : batch.sessions) {
         const auto record = value.toObject();
@@ -426,6 +449,17 @@ bool acknowledge_session_index_batch(
             {static_cast<qulonglong>(batch.device_sequence + 1), identity.account_id, identity.device_id}, error)) {
         database.rollback();
         return false;
+    }
+    if (queued.size() > batch.sessions.size()) {
+        SessionIndexBatch remaining{
+            QUuid::createUuid().toString(QUuid::WithoutBraces), batch.device_sequence + 1, {}};
+        for (auto i = batch.sessions.size(); i < queued.size(); ++i) {
+            remaining.sessions.push_back(queued.at(i));
+        }
+        if (!save_pending(query, identity, remaining, error)) {
+            database.rollback();
+            return false;
+        }
     }
     if (!database.commit()) {
         set_error(error, database.lastError().text());

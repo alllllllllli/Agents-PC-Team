@@ -3,6 +3,8 @@
 
 #include <QCoreApplication>
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QSet>
 #include <QDir>
 #include <QFileInfo>
 #include <QSqlDatabase>
@@ -254,6 +256,50 @@ void test_outbox_retries_pending_batch_until_acknowledged_and_then_sends_changes
             "Removed session should be represented by a tombstone");
 }
 
+void test_large_pending_snapshot_survives_retry_and_source_disappearing() {
+    QTemporaryDir directory;
+    require(directory.isValid(), "Temporary outbox directory should be available");
+    const auto path = QDir(directory.path()).filePath("sync.sqlite");
+    const SessionIndexIdentity identity{"account-test", "device-android"};
+    QVector<LocalSessionSummary> snapshot;
+    for (int i = 0; i < 1500; ++i) {
+        snapshot.push_back({
+            .source = "deepseek-harness",
+            .session_id = QString(240, 'a') + QString::number(i),
+            .updated_at = 1700000000123,
+            .index_revision = "dsh-export:1700000000123",
+        });
+    }
+
+    auto pending = prepare_session_index_batch(path, identity, snapshot);
+    require(pending.ok() && pending.batch.has_value(), "Large scan should queue a batch");
+    QSet<QString> sent;
+    quint64 sequence = 1;
+    while (pending.batch) {
+        const auto& batch = *pending.batch;
+        const auto body = QJsonDocument(batch.to_json()).toJson(QJsonDocument::Compact);
+        require(!batch.sessions.isEmpty() && body.size() <= 1024 * 1024,
+                "Each serialized request must fit the service's one MiB JSON limit");
+        require(batch.device_sequence == sequence++, "Every acknowledged part advances one sequence");
+        const auto retry = prepare_session_index_batch(path, identity, {});
+        require(retry.ok() && retry.batch && retry.batch->to_json() == batch.to_json(),
+                "Reopening the outbox must replay the same request even with no source");
+        for (const auto& value : batch.sessions) {
+            const auto id = value.toObject().value("source_session_id").toString();
+            require(!sent.contains(id), "Acknowledged records must not be uploaded twice");
+            sent.insert(id);
+        }
+        QString error;
+        require(acknowledge_session_index_batch(path, identity, batch, &error),
+                "A partial upload should persist its acknowledgement and queue the remainder");
+        pending = prepare_session_index_batch(path, identity, {});
+        require(pending.ok(), "Pending records must survive reopening the database");
+    }
+    require(sequence > 2 && sent.size() == snapshot.size(), "All records should arrive across multiple requests");
+    const auto repeat = prepare_session_index_batch(path, identity, snapshot);
+    require(repeat.ok() && !repeat.batch, "A complete repeat of the snapshot must be a no-op");
+}
+
 void test_incomplete_source_does_not_create_false_tombstone() {
     QTemporaryDir directory;
     require(directory.isValid(), "Temporary outbox directory should be available");
@@ -400,6 +446,7 @@ int main(int argc, char* argv[]) {
         test_index_record_conversion_is_path_free_and_uses_service_source_names();
         test_index_record_conversion_rejects_unknown_sources_and_path_ids();
         test_outbox_retries_pending_batch_until_acknowledged_and_then_sends_changes_only();
+        test_large_pending_snapshot_survives_retry_and_source_disappearing();
         test_incomplete_source_does_not_create_false_tombstone();
         test_partial_source_scan_does_not_create_false_tombstone();
         test_remote_session_cache_is_account_scoped_and_applies_changes_atomically();
