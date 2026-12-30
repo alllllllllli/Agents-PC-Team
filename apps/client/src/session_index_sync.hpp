@@ -17,8 +17,8 @@ struct SessionIndexIdentity {
 enum class LegacyOutboxChoice { Undecided, UseForService, KeepSeparate };
 
 struct SessionIndexStorage {
-    QString path;
-    QString error;
+    QString path{};
+    QString error{};
     bool needs_service_choice{};
 };
 
