@@ -171,6 +171,22 @@ bool save_pending(QSqlQuery& query, const SessionIndexIdentity& identity,
          QJsonDocument(pending.to_json()).toJson(QJsonDocument::Compact)}, error);
 }
 
+void load_cached_records(QSqlQuery& query, const QString& account_id, SessionIndexCacheResult& result) {
+    if (!bind_and_exec(query,
+            "SELECT record_id, account_id, device_id, source, source_session_id, index_revision, "
+            "index_size_bytes, source_updated_at FROM session_sync_remote "
+            "WHERE account_id = ? ORDER BY source_updated_at DESC, record_id ASC",
+            {account_id}, &result.error)) return;
+    while (query.next()) {
+        result.records.push_back({
+            query.value(0).toString(), query.value(1).toString(), query.value(2).toString(),
+            query.value(3).toString(), query.value(4).toString(), query.value(5).toString(),
+            query.value(6).toULongLong(), query.value(7).toLongLong(),
+        });
+    }
+    if (query.lastError().isValid()) result.error = query.lastError().text();
+}
+
 }  // namespace
 
 QJsonObject SessionIndexBatch::to_json() const {
@@ -472,7 +488,8 @@ SessionIndexCacheResult apply_session_index_changes(
     const QString& database_path,
     const QString& account_id,
     const QJsonArray& changes,
-    quint64 next_cursor) {
+    quint64 next_cursor,
+    SessionCacheRead mode) {
     SessionIndexCacheResult result;
     OutboxDatabase outbox(database_path);
     if (!outbox.is_open()) {
@@ -590,24 +607,14 @@ SessionIndexCacheResult apply_session_index_changes(
         return result;
     }
     result.cursor = next_cursor;
-    if (!bind_and_exec(query,
-            "SELECT record_id, account_id, device_id, source, source_session_id, index_revision, "
-            "index_size_bytes, source_updated_at FROM session_sync_remote "
-            "WHERE account_id = ? ORDER BY source_updated_at DESC, record_id ASC",
-            {account_id}, &result.error)) return result;
-    while (query.next()) {
-        result.records.push_back({
-            query.value(0).toString(), query.value(1).toString(), query.value(2).toString(),
-            query.value(3).toString(), query.value(4).toString(), query.value(5).toString(),
-            query.value(6).toULongLong(), query.value(7).toLongLong(),
-        });
-    }
+    if (mode == SessionCacheRead::WithRecords) load_cached_records(query, account_id, result);
     return result;
 }
 
 SessionIndexCacheResult read_cached_session_indexes(
     const QString& database_path,
-    const QString& account_id) {
+    const QString& account_id,
+    SessionCacheRead mode) {
     SessionIndexCacheResult result;
     OutboxDatabase outbox(database_path);
     if (!outbox.is_open()) {
@@ -624,17 +631,6 @@ SessionIndexCacheResult read_cached_session_indexes(
             {account_id}, &result.error)) return result;
     if (query.next()) result.cursor = query.value(0).toULongLong();
     query.finish();
-    if (!bind_and_exec(query,
-            "SELECT record_id, account_id, device_id, source, source_session_id, index_revision, "
-            "index_size_bytes, source_updated_at FROM session_sync_remote "
-            "WHERE account_id = ? ORDER BY source_updated_at DESC, record_id ASC",
-            {account_id}, &result.error)) return result;
-    while (query.next()) {
-        result.records.push_back({
-            query.value(0).toString(), query.value(1).toString(), query.value(2).toString(),
-            query.value(3).toString(), query.value(4).toString(), query.value(5).toString(),
-            query.value(6).toULongLong(), query.value(7).toLongLong(),
-        });
-    }
+    if (mode == SessionCacheRead::WithRecords) load_cached_records(query, account_id, result);
     return result;
 }

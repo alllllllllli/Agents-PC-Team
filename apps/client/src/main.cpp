@@ -2267,7 +2267,7 @@ private:
         }
         if (!pending.batch) {
             const auto cached = read_cached_session_indexes(
-                session_outbox_path(), connection.identity.account_id);
+                session_outbox_path(), connection.identity.account_id, SessionCacheRead::CursorOnly);
             if (!cached.ok()) {
                 fail_session_sync(cached.error);
                 return;
@@ -2345,18 +2345,19 @@ private:
             }
             const auto next_cursor = static_cast<quint64>(response_cursor);
             const auto changes = response.value("changes").toArray();
-            if (response.value("has_more").toBool()
-                && (changes.isEmpty() || next_cursor <= cursor)) {
+            const bool has_more = response.value("has_more").toBool();
+            if (has_more && (changes.isEmpty() || next_cursor <= cursor)) {
                 fail_session_sync("服务端分页游标未前进，停止拉取以等待安全重试。");
                 return;
             }
             const auto cached_page = apply_session_index_changes(
-                session_outbox_path(), account_id, changes, next_cursor);
+                session_outbox_path(), account_id, changes, next_cursor,
+                has_more ? SessionCacheRead::CursorOnly : SessionCacheRead::WithRecords);
             if (!cached_page.ok()) {
                 fail_session_sync(cached_page.error);
                 return;
             }
-            if (response.value("has_more").toBool()) {
+            if (has_more) {
                 pull_session_index_page(connection, next_cursor, warnings);
                 return;
             }

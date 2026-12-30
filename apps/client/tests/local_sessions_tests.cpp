@@ -383,6 +383,33 @@ void test_partial_source_scan_does_not_create_false_tombstone() {
             "A partial source result must not imply that an omitted session was deleted");
 }
 
+void test_remote_session_cursor_only_pages_survive_resume() {
+    QTemporaryDir directory;
+    require(directory.isValid(), "Temporary remote cache directory should be available");
+    const auto path = QDir(directory.path()).filePath("sync.sqlite");
+
+    const auto first_page = apply_session_index_changes(path, "account-a", {
+        remote_change(1, remote_record("account-a", "device-a", "session-1", "rev-1")),
+    }, 1, SessionCacheRead::CursorOnly);
+    require(first_page.ok() && first_page.cursor == 1 && first_page.records.isEmpty(),
+            "An intermediate page should commit its cursor without returning the whole cache");
+
+    const auto invalid_page = apply_session_index_changes(path, "account-a", {
+        remote_change(2, remote_record("account-a", "device-a", "session-1", "deleted", true)),
+        remote_change(3, remote_record("other-account", "device-a", "session-2", "rev-1")),
+    }, 3, SessionCacheRead::CursorOnly);
+    require(!invalid_page.ok(), "An invalid intermediate page should fail");
+    const auto resume = read_cached_session_indexes(path, "account-a", SessionCacheRead::CursorOnly);
+    require(resume.ok() && resume.cursor == 1 && resume.records.isEmpty(),
+            "A resumed pull should read only the last committed cursor");
+
+    const auto final_page = apply_session_index_changes(path, "account-a", {
+        remote_change(2, remote_record("account-a", "device-a", "session-2", "rev-1")),
+    }, 2);
+    require(final_page.ok() && final_page.cursor == 2 && final_page.records.size() == 2,
+            "The final page should include all committed records after rolling back the invalid deletion");
+}
+
 void test_remote_session_cache_is_account_scoped_and_applies_changes_atomically() {
     QTemporaryDir directory;
     require(directory.isValid(), "Temporary remote cache directory should be available");
@@ -467,6 +494,7 @@ int main(int argc, char* argv[]) {
         test_large_pending_snapshot_survives_retry_and_source_disappearing();
         test_incomplete_source_does_not_create_false_tombstone();
         test_partial_source_scan_does_not_create_false_tombstone();
+        test_remote_session_cursor_only_pages_survive_resume();
         test_remote_session_cache_is_account_scoped_and_applies_changes_atomically();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';

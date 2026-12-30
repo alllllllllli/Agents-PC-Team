@@ -40,6 +40,8 @@ struct RemoteSessionIndexRecord {
     qint64 source_updated_at{};
 };
 
+enum class SessionCacheRead { CursorOnly, WithRecords };
+
 struct SessionIndexCacheResult {
     QVector<RemoteSessionIndexRecord> records;
     quint64 cursor{};
@@ -69,8 +71,10 @@ SessionIndexCacheResult apply_session_index_changes(
     const QString& database_path,
     const QString& account_id,
     const QJsonArray& changes,
-    quint64 next_cursor);
+    quint64 next_cursor,
+    SessionCacheRead mode = SessionCacheRead::WithRecords);
 
 SessionIndexCacheResult read_cached_session_indexes(
     const QString& database_path,
-    const QString& account_id);
+    const QString& account_id,
+    SessionCacheRead mode = SessionCacheRead::WithRecords);
