@@ -41,6 +41,12 @@ if(ANDROID)
     set_target_properties(agents_pc_team_client PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/android"
         QT_ANDROID_EXTRA_LIBS "${android_openssl_dir}/libcrypto_3.so;${android_openssl_dir}/libssl_3.so")
+    if(CMAKE_BUILD_TYPE STREQUAL "Release")
+        set_target_properties(agents_pc_team_client PROPERTIES
+            QT_ANDROID_PACKAGE_NAME "team.agentspc.client"
+            QT_ANDROID_APP_NAME "Agents-PC Team"
+            QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}")
+    endif()
 endif()
 
 if(WIN32)

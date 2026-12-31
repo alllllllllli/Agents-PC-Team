@@ -1,0 +1,30 @@
+# Android ARM64 release
+
+Build the signed APK from a checked-out Git revision using PowerShell 7. Set the same Qt, Ninja, and Android NDK paths as for the [debug build](../README.md#build-the-c-client). Set the JDK and Android SDK paths. Install Android SDK Build Tools 35.0.0 or newer. If `GRADLE_USER_HOME` or `ANDROID_USER_HOME` is unset, the script puts that cache under the repository's `build/` directory. Point them to your existing caches on the project drive to reuse downloads.
+
+## Prepare dependencies
+
+- Use the Android ARM64 `libssl_3.so` and `libcrypto_3.so` from the same maintained Qt-compatible OpenSSL build. Pass either the ABI directory itself or its parent. Check the upstream release and build provenance before packaging. OpenSSL 3.5 is a supported LTS branch. The [Qt OpenSSL guide](https://doc.qt.io/qt-6/android-openssl-support.html) documents compilation for Android and the expected library names. [OpenSSL release policy](https://openssl-library.org/policies/releasestrat/)
+- Use an existing release signing keystore and key alias. Keep the keystore outside the repository. Use the same key for subsequent updates to the release app.
+
+## Build and verify
+
+```powershell
+./tools/package-android.ps1 `
+    -CMakeExecutable $cmake `
+    -OpenSslRoot 'F:/team-release/openssl-3/ssl_3' `
+    -Keystore 'F:/team-release/signing/agents-pc-team.jks' `
+    -KeyAlias 'agents-pc-team'
+```
+
+Android's signer prompts for the password. For unattended builds, supply `AGENTS_PC_TEAM_ANDROID_STORE_PASSWORD` and, when the key uses a separate password, `AGENTS_PC_TEAM_ANDROID_KEY_PASSWORD` through the process environment. The script exposes these variables only to the signing step and passes their names on the command line. [Android apksigner](https://developer.android.com/tools/apksigner)
+
+The script builds with one worker, aligns the APK before signing, verifies the manifest, Qt libraries, ZIP alignment, and signature, and prints the final path and SHA-256 hash. The signed APK is saved under `build/android-packages/`. The release app ID is `team.agentspc.client`, so an existing Debug build can stay installed. The release app has its own pairing and local session index.
+
+For a read-only artifact check, use the same SDK and JDK paths:
+
+```powershell
+./tools/package-android.ps1 -VerifyApk 'F:/team-release/Agents-PC-Team-android-arm64.apk'
+```
+
+On the target device, install the signed APK and follow the [acceptance guide](acceptance.md) using the service HTTPS address. Verify pairing, close and relaunch, and confirm that the existing device identity sends a fresh heartbeat. Record the Git revision, APK hash, signing certificate fingerprint, OpenSSL build reference, and physical device used.

@@ -97,6 +97,8 @@ For Android, point `OPENSSL_ROOT_DIR` at the directory containing the Qt-compati
 
 The preset definitions live in [CMakePresets.json](CMakePresets.json). The Android Debug APK is written to `build/android-arm64-debug/apps/client/android-build/build/outputs/apk/debug/android-build-debug.apk`. If Gradle's distribution download times out on a new machine, change the generated wrapper's `distributionUrl` to a reachable Gradle mirror and keep its `distributionSha256Sum` intact. The task page keeps the service URL in application settings and holds the read token in memory for the current process.
 
+Use the [Android release guide](docs/android-release.md) to build, sign, and verify an ARM64 Release APK for a physical device.
+
 ## Run a local team
 
 Start the coordination service with Node.js 22.5 or later and an owner token of at least 32 bytes. In PowerShell 7, use a masked prompt to enter the token.

@@ -1,0 +1,179 @@
+#Requires -Version 7.0
+[CmdletBinding(DefaultParameterSetName = 'Package')]
+param(
+    [Parameter(ParameterSetName = 'Package')]
+    [string] $CMakeExecutable = 'cmake',
+    [Parameter(ParameterSetName = 'Package', Mandatory)]
+    [string] $OpenSslRoot,
+    [Parameter(ParameterSetName = 'Package', Mandatory)]
+    [string] $Keystore,
+    [Parameter(ParameterSetName = 'Package', Mandatory)]
+    [string] $KeyAlias,
+    [Parameter(ParameterSetName = 'Verify', Mandatory)]
+    [string] $VerifyApk,
+    [string] $SdkRoot = $env:ANDROID_SDK_ROOT,
+    [string] $JavaHome = $env:JAVA_HOME
+)
+
+$ErrorActionPreference = 'Stop'
+$repositoryRoot = Split-Path -Parent $PSScriptRoot
+if (-not $SdkRoot -or -not $JavaHome) {
+    throw 'Set ANDROID_SDK_ROOT and JAVA_HOME, or pass -SdkRoot and -JavaHome.'
+}
+$SdkRoot = (Resolve-Path -LiteralPath $SdkRoot).Path
+$java = Join-Path (Resolve-Path -LiteralPath $JavaHome).Path 'bin/java.exe'
+if (-not (Test-Path -LiteralPath $java -PathType Leaf)) {
+    throw 'The selected JDK does not contain bin/java.exe.'
+}
+$buildTools = Get-ChildItem -LiteralPath (Join-Path $SdkRoot 'build-tools') -Directory |
+    Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' -and [version]$_.Name -ge [version]'35.0.0' } |
+    Sort-Object { [version]$_.Name } -Descending |
+    Select-Object -First 1
+if (-not $buildTools) {
+    throw 'Install Android SDK Build Tools 35.0.0 or newer.'
+}
+$signerJar = Join-Path $buildTools.FullName 'lib/apksigner.jar'
+$zipalign = Join-Path $buildTools.FullName 'zipalign.exe'
+$aapt = Join-Path $buildTools.FullName 'aapt2.exe'
+foreach ($tool in @($signerJar, $zipalign, $aapt)) {
+    if (-not (Test-Path -LiteralPath $tool -PathType Leaf)) {
+        throw "Android SDK Build Tools is missing $tool."
+    }
+}
+
+function Assert-ReleaseApk([string] $Path, [switch] $Signed) {
+    $app = & $aapt dump badging $Path
+    if ($LASTEXITCODE -ne 0) { throw 'Could not read the Android APK manifest.' }
+    if (-not ($app -match "^package: name='team\.agentspc\.client'") -or
+        ($app -match '^application-debuggable')) {
+        throw 'Expected a non-debuggable APK with package name team.agentspc.client.'
+    }
+    if (-not ($app -match "^native-code: 'arm64-v8a'\s*$")) {
+        throw 'Expected an APK for the arm64-v8a ABI only.'
+    }
+
+    $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $required = @(
+            'libagents_pc_team_client_arm64-v8a.so',
+            'libc++_shared.so',
+            'libQt6Concurrent_arm64-v8a.so',
+            'libQt6Core_arm64-v8a.so',
+            'libQt6Gui_arm64-v8a.so',
+            'libQt6Network_arm64-v8a.so',
+            'libQt6Sql_arm64-v8a.so',
+            'libQt6Widgets_arm64-v8a.so',
+            'libplugins_platforms_qtforandroid_arm64-v8a.so',
+            'libplugins_sqldrivers_qsqlite_arm64-v8a.so',
+            'libplugins_tls_qopensslbackend_arm64-v8a.so',
+            'libcrypto_3.so',
+            'libssl_3.so'
+        )
+        foreach ($library in $required) {
+            $entry = $archive.GetEntry("lib/arm64-v8a/$library")
+            if (-not $entry -or -not $entry.Length) {
+                throw "Android APK is missing the ARM64 library $library."
+            }
+        }
+    } finally {
+        $archive.Dispose()
+    }
+
+    if ($Signed) {
+        & $zipalign -c -P 16 4 $Path
+        if ($LASTEXITCODE -ne 0) { throw 'Android APK ZIP alignment check failed.' }
+        & $java -jar $signerJar verify --verbose --print-certs $Path
+        if ($LASTEXITCODE -ne 0) { throw 'Android APK signature verification failed.' }
+    }
+}
+
+if ($PSCmdlet.ParameterSetName -eq 'Verify') {
+    $apk = (Resolve-Path -LiteralPath $VerifyApk).Path
+    Assert-ReleaseApk -Path $apk -Signed
+    Get-FileHash -Algorithm SHA256 -LiteralPath $apk
+    return
+}
+
+$cmake = (Get-Command $CMakeExecutable -CommandType Application).Source
+$OpenSslRoot = (Resolve-Path -LiteralPath $OpenSslRoot).Path
+$Keystore = (Resolve-Path -LiteralPath $Keystore).Path
+if (-not (Test-Path -LiteralPath $Keystore -PathType Leaf)) {
+    throw 'Pass the path to an existing Android release keystore.'
+}
+
+$previousEnvironment = @{}
+$packageEnvironment = @{
+    ANDROID_SDK_ROOT = $SdkRoot
+    JAVA_HOME = (Resolve-Path -LiteralPath $JavaHome).Path
+    TEMP = Join-Path $repositoryRoot 'build/android-arm64-release/temp'
+    TMP = Join-Path $repositoryRoot 'build/android-arm64-release/temp'
+    TMPDIR = Join-Path $repositoryRoot 'build/android-arm64-release/temp'
+    GRADLE_OPTS = "$env:GRADLE_OPTS -Dorg.gradle.daemon=false -Dorg.gradle.workers.max=1"
+}
+if (-not $env:GRADLE_USER_HOME) {
+    $packageEnvironment.GRADLE_USER_HOME = Join-Path $repositoryRoot 'build/android-gradle-home'
+}
+if (-not $env:ANDROID_USER_HOME) {
+    $packageEnvironment.ANDROID_USER_HOME = Join-Path $repositoryRoot 'build/android-user-home'
+}
+New-Item -ItemType Directory -Path $packageEnvironment.TEMP -Force | Out-Null
+$passwordOptions = @{
+    AGENTS_PC_TEAM_ANDROID_STORE_PASSWORD = '--ks-pass'
+    AGENTS_PC_TEAM_ANDROID_KEY_PASSWORD = '--key-pass'
+}
+
+Push-Location -LiteralPath $repositoryRoot
+try {
+    foreach ($name in $packageEnvironment.Keys) {
+        $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $packageEnvironment[$name])
+    }
+    foreach ($name in $passwordOptions.Keys) {
+        $previousEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+        [Environment]::SetEnvironmentVariable($name, $null)
+    }
+    & $cmake --preset android-arm64-release "-DOPENSSL_ROOT_DIR=$OpenSslRoot"
+    if ($LASTEXITCODE -ne 0) { throw 'Android Release configuration failed.' }
+    & $cmake --build --preset android-arm64-release --parallel 1
+    if ($LASTEXITCODE -ne 0) { throw 'Android Release build failed.' }
+
+    $unsigned = Join-Path $repositoryRoot 'build/android-arm64-release/apps/client/android-build/agents_pc_team_client.apk'
+    Assert-ReleaseApk -Path $unsigned
+
+    $packageRun = Join-Path $repositoryRoot ('build/android-packages/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
+    New-Item -ItemType Directory -Path $packageRun -Force | Out-Null
+    $aligned = Join-Path $packageRun 'aligned-unsigned.apk'
+    $unverified = Join-Path $packageRun 'unverified.apk'
+    $release = Join-Path $packageRun 'Agents-PC-Team-android-arm64.apk'
+    try {
+        & $zipalign -P 16 4 $unsigned $aligned
+        if ($LASTEXITCODE -ne 0) { throw 'Android APK ZIP alignment failed.' }
+
+        $arguments = @('sign', '--ks', $Keystore, '--ks-key-alias', $KeyAlias, '--out', $unverified)
+        try {
+            foreach ($name in $passwordOptions.Keys) {
+                if ($previousEnvironment[$name]) {
+                    [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+                    $arguments += @($passwordOptions[$name], "env:$name")
+                }
+            }
+            & $java -jar $signerJar @arguments $aligned
+            if ($LASTEXITCODE -ne 0) { throw 'Android APK signing failed.' }
+        } finally {
+            foreach ($name in $passwordOptions.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $null)
+            }
+        }
+
+        Assert-ReleaseApk -Path $unverified -Signed
+        Move-Item -LiteralPath $unverified -Destination $release
+        Get-FileHash -Algorithm SHA256 -LiteralPath $release
+    } finally {
+        Remove-Item -LiteralPath $aligned, $unverified, "$unverified.idsig" -ErrorAction SilentlyContinue
+    }
+} finally {
+    foreach ($name in $previousEnvironment.Keys) {
+        [Environment]::SetEnvironmentVariable($name, $previousEnvironment[$name])
+    }
+    Pop-Location
+}
