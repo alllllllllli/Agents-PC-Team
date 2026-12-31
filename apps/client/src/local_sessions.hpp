@@ -12,6 +12,8 @@ struct LocalSessionSummary {
     qint64 updated_at{};
     quint64 index_size_bytes{};
     QString index_revision;
+
+    bool operator==(const LocalSessionSummary&) const = default;
 };
 
 struct LocalSessionReadResult {

@@ -50,6 +50,8 @@ struct RemoteSessionIndexRecord {
     QString index_revision;
     quint64 index_size_bytes{};
     qint64 source_updated_at{};
+
+    bool operator==(const RemoteSessionIndexRecord&) const = default;
 };
 
 enum class SessionCacheRead { CursorOnly, WithRecords };

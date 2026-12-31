@@ -6,6 +6,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QVBoxLayout>
 #ifdef Q_OS_WIN
 #include <QDesktopServices>
@@ -97,9 +98,13 @@ SessionList::SessionList(QWidget* parent) : QWidget(parent) {
     layout->addWidget(scroll_, 1);
 }
 
-void SessionList::set_records(Records records) {
+void SessionList::set_records(Records records, bool preserve_position) {
+    const bool keep_position = preserve_position && records.index() == records_.index();
+    if (keep_position && records == records_) return;
+    const auto scroll_position = scroll_->verticalScrollBar()->value();
     records_ = std::move(records);
-    show_page(0);
+    show_page(keep_position ? page_ : 0);
+    if (keep_position) scroll_->verticalScrollBar()->setValue(scroll_position);
 }
 
 void SessionList::show_page(qsizetype page) {

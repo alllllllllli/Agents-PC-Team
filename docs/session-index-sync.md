@@ -53,6 +53,8 @@ The C++ client uses file size and modification time as a revision hint for Windo
 
 **扫描并同步索引** takes one local snapshot. The client finishes pending uploads for that account and device, compares the snapshot with acknowledged records, and uploads all changes before pulling account updates. **更新跨设备索引** reads the account cache and fetches changes in pages of up to 500 records. The client commits each validated page and its cursor together.
 
+After pairing, enable **应用在前台时自动同步索引** to run the scan, upload, and pull automatically while the app is active. It checks once per minute and skips the check if a scan or sync is already running. The preference starts off and is saved separately for each service, account, and device. Automatic sync keeps the current local or cross-device view. If a previous version left a cache without a service address, use **扫描并同步索引** once to confirm where it belongs before automatic sync can use it.
+
 The SQLite outbox stores the full set of pending changes. Each request fits both limits of 5,000 records and 1 MiB of compact UTF-8 JSON, including the request envelope. If an upload fails, retrying uses the same batch ID, device sequence, and records. A matching acknowledgement advances the sequence and saves the remaining changes in one transaction. The [client regression test](../apps/client/tests/local_sessions_tests.cpp) exercises retries with 1,500 long session IDs after the source becomes unavailable.
 
 A partial scan can upload records it found. Only a complete scan of a source can mark its missing sessions as deleted. For example, a locked OpenCode database preserves earlier records while other sources sync. A successful scan of an empty OpenCode database can remove those records.

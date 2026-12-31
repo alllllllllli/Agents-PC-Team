@@ -7,6 +7,7 @@
 #include <QApplication>
 #include <QByteArray>
 #include <QBoxLayout>
+#include <QCheckBox>
 #include <QComboBox>
 #include <QCryptographicHash>
 #include <QDateTime>
@@ -38,6 +39,7 @@
 #include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
+#include <QSignalBlocker>
 #include <QStandardPaths>
 #include <QStackedWidget>
 #include <QStringList>
@@ -305,6 +307,14 @@ public:
             session_token_input_->setText(restored->token);
             QTimer::singleShot(0, this, [this] { refresh_team_roster(false); });
         }
+        for (auto* input : {endpoint_input_, session_account_input_, session_device_input_, session_token_input_}) {
+            connect(input, &QLineEdit::textChanged, this, [this] { refresh_session_auto_sync_preference(); });
+        }
+        refresh_session_auto_sync_preference();
+        auto* session_timer = new QTimer(this);
+        session_timer->setInterval(60000);
+        connect(session_timer, &QTimer::timeout, this, [this] { run_automatic_session_sync(); });
+        session_timer->start();
         auto* team_timer = new QTimer(this);
         team_timer->setInterval(20000);
         connect(team_timer, &QTimer::timeout, this, [this] { refresh_team_roster(false); });
@@ -2022,6 +2032,14 @@ private:
         connect(session_pull_button_, &QPushButton::clicked, this,
                 [this] { refresh_remote_session_indexes(); });
         layout->addWidget(session_pull_button_, 0, Qt::AlignLeft);
+        session_auto_sync_ = new QCheckBox("应用在前台时自动同步索引", page);
+        connect(session_auto_sync_, &QCheckBox::toggled, this, [this](bool enabled) {
+            const auto key = session_auto_sync_key();
+            if (key.isEmpty()) return;
+            QSettings{}.setValue(key, enabled);
+            if (enabled) run_automatic_session_sync();
+        });
+        layout->addWidget(session_auto_sync_, 0, Qt::AlignLeft);
         layout->addWidget(refresh, 0, Qt::AlignLeft);
 #ifdef Q_OS_ANDROID
         session_import_ = new QPushButton("导入 DSH Mobile 会话索引…", page);
@@ -2094,9 +2112,37 @@ private:
         QUrl endpoint;
         QByteArray token;
         QString database_path;
+        bool automatic{};
     };
 
-    std::optional<SessionConnection> start_session_sync() {
+    QString session_auto_sync_key() const {
+        auto endpoint = device_service_url(endpoint_input_->text());
+        const auto account = session_account_input_->text().trimmed();
+        const auto device = session_device_input_->text().trimmed();
+        if (endpoint.isEmpty() || endpoint != credential_endpoint_ || account.isEmpty() || device.isEmpty()
+            || session_token_input_->text().trimmed().isEmpty()) return {};
+        if (endpoint.port() == (endpoint.scheme() == "https" ? 443 : 80)) endpoint.setPort(-1);
+        const QJsonArray scope{endpoint.toString(QUrl::FullyEncoded), account, device};
+        const auto digest = QCryptographicHash::hash(QJsonDocument(scope).toJson(QJsonDocument::Compact),
+                                                     QCryptographicHash::Sha256);
+        return "sessionIndex/autoSync/" + QString::fromLatin1(digest.toHex());
+    }
+
+    void refresh_session_auto_sync_preference() {
+        const auto key = session_auto_sync_key();
+        const QSignalBlocker blocker(session_auto_sync_);
+        session_auto_sync_->setEnabled(!key.isEmpty());
+        session_auto_sync_->setChecked(!key.isEmpty() && QSettings{}.value(key, false).toBool());
+    }
+
+    void run_automatic_session_sync() {
+        if (QApplication::applicationState() == Qt::ApplicationActive && !QApplication::activeModalWidget()
+            && session_auto_sync_->isChecked()) {
+            sync_local_session_indexes(true);
+        }
+    }
+
+    std::optional<SessionConnection> start_session_sync(bool automatic = false) {
         if (!session_sync_button_->isEnabled()) return std::nullopt;
         const auto account_id = session_account_input_->text().trimmed();
         const auto device_id = session_device_input_->text().trimmed();
@@ -2118,6 +2164,10 @@ private:
         const auto directory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation);
         auto storage = session_index_storage(directory, endpoint);
         if (storage.needs_service_choice) {
+            if (automatic) {
+                set_session_sync_state("请手动同步一次，确认旧版索引所属服务。", false);
+                return std::nullopt;
+            }
             const auto answer = QMessageBox::question(this, "确认旧版索引所属服务",
                 QString("旧版本没有记录服务地址。原有会话缓存和待发批次属于 %1 吗？\n"
                         "选择“是”会继续原同步进度。选择“否”会为此地址单独建立索引，保留原数据。")
@@ -2131,7 +2181,7 @@ private:
             set_session_sync_state("无法打开此服务的会话索引。 " + storage.error, true);
             return std::nullopt;
         }
-        const SessionConnection connection{{account_id, device_id}, endpoint, token, storage.path};
+        const SessionConnection connection{{account_id, device_id}, endpoint, token, storage.path, automatic};
         if (!check_session_connection(connection)) return std::nullopt;
         QSettings settings;
         settings.setValue("coordination/endpoint", endpoint_input_->text().trimmed());
@@ -2176,8 +2226,8 @@ private:
         session_state_->setStyleSheet(is_error ? "color: #a12828;" : QString());
     }
 
-    void sync_local_session_indexes() {
-        const auto connection = start_session_sync();
+    void sync_local_session_indexes(bool automatic = false) {
+        const auto connection = start_session_sync(automatic);
         if (!connection) return;
         set_session_sync_state("正在扫描本机会话索引…", false);
 
@@ -2186,7 +2236,11 @@ private:
                 [this, watcher, connection = *connection] {
             const auto scan = watcher->result();
             watcher->deleteLater();
-            if (check_session_connection(connection)) upload_next_session_batch(connection, scan);
+            if (!check_session_connection(connection)) return;
+            if (connection.automatic && !session_list_->showing_remote_records()) {
+                session_list_->set_records(scan.sessions, true);
+            }
+            upload_next_session_batch(connection, scan);
         });
         watcher->setFuture(QtConcurrent::run([] { return read_local_sessions(); }));
     }
@@ -2298,7 +2352,9 @@ private:
             auto summary = QString("跨设备索引已更新，现有 %1 条记录，服务端游标 %2。")
                                .arg(cached_page.records.size()).arg(cached_page.cursor);
             if (!warnings.isEmpty()) summary += "\n" + warnings.join("\n");
-            session_list_->set_records(cached_page.records);
+            if (!connection.automatic || session_list_->showing_remote_records()) {
+                session_list_->set_records(cached_page.records, connection.automatic);
+            }
             set_session_sync_state(summary, false);
             if (!warnings.isEmpty()) session_state_->setStyleSheet("color: #825b12;");
             set_session_busy(false);
@@ -2336,6 +2392,7 @@ private:
     QPushButton* session_refresh_{};
     QPushButton* session_sync_button_{};
     QPushButton* session_pull_button_{};
+    QCheckBox* session_auto_sync_{};
     QLineEdit* session_account_input_{};
     QLineEdit* session_device_input_{};
     QLineEdit* session_token_input_{};

@@ -15,7 +15,7 @@ public:
     explicit SessionList(QWidget* parent);
 
     using Records = std::variant<QVector<LocalSessionSummary>, QVector<RemoteSessionIndexRecord>>;
-    void set_records(Records records);
+    void set_records(Records records, bool preserve_position = false);
     bool showing_remote_records() const {
         return std::holds_alternative<QVector<RemoteSessionIndexRecord>>(records_);
     }
