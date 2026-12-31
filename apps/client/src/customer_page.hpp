@@ -21,7 +21,9 @@ class CustomerPage final : public QFrame {
 public:
     using DispatchRequest = std::function<void(const QString& request_id, const QString& message,
                                                const QString& latest_clarification_id)>;
-    CustomerPage(QNetworkAccessManager& network, DispatchRequest dispatch, QWidget* parent = nullptr);
+    using OpenTask = std::function<void(const QString& task_id)>;
+    CustomerPage(QNetworkAccessManager& network, DispatchRequest dispatch, OpenTask open_task,
+                 QWidget* parent = nullptr);
 
     void set_connection(const QUrl& service, const QString& account,
                         const QByteArray& device_token, const QByteArray& owner_token);
@@ -45,6 +47,7 @@ private:
 
     QNetworkAccessManager& network_;
     DispatchRequest dispatch_;
+    OpenTask open_task_;
     QUrl service_;
     QString account_;
     QByteArray device_token_;

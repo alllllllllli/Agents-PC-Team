@@ -91,8 +91,9 @@ QString load_or_create_pending_id(const QString& key) {
 
 }  // namespace
 
-CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispatch, QWidget* parent)
-    : QFrame(parent), network_(network), dispatch_(std::move(dispatch)) {
+CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispatch, OpenTask open_task,
+                           QWidget* parent)
+    : QFrame(parent), network_(network), dispatch_(std::move(dispatch)), open_task_(std::move(open_task)) {
     setObjectName("page");
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(28, 28, 28, 28);
@@ -318,8 +319,23 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
 
     if (owner_mode_) {
         const auto task = request.value("task_id").toString();
-        if (!task.isEmpty()) layout->addWidget(text_label("关联任务：" + task, card));
-        if (task.isEmpty() && !request_id.isEmpty() && status == "received") {
+        auto task_ids = request.value("task_ids").toArray();
+        if (task_ids.isEmpty() && !task.isEmpty()) task_ids.append(task);
+        const auto progress = request.value("task_progress").toObject();
+        if (!progress.isEmpty()) {
+            layout->addWidget(text_label(QString("已验收 %1 / %2 项任务")
+                .arg(progress.value("accepted").toInt()).arg(progress.value("total").toInt()), card));
+        }
+        for (const auto& entry : task_ids) {
+            const auto task_id = entry.toString();
+            if (task_id.isEmpty()) continue;
+            auto* detail = new QPushButton("查看任务 " + task_id, card);
+            connect(detail, &QPushButton::clicked, this, [this, task_id] {
+                if (owner_mode_ && !owner_token_.isEmpty()) open_task_(task_id);
+            });
+            layout->addWidget(detail, 0, Qt::AlignLeft);
+        }
+        if (task_ids.isEmpty() && !request_id.isEmpty() && status == "received") {
             if (rounds.size() < max_clarifications) {
                 auto* ask = new QPushButton("请需求方补充…", card);
                 connect(ask, &QPushButton::clicked, this, [this, request_id, latest_id] {

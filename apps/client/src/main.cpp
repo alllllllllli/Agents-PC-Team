@@ -226,7 +226,7 @@ public:
         customer_page_ = new CustomerPage(*network_, [this](const QString& request_id, const QString& message,
                                                            const QString& latest_clarification_id) {
             prepare_assignment(request_id, message, latest_clarification_id);
-        }, pages_);
+        }, [this](const QString& task_id) { show_task_details(task_id); }, pages_);
         pages_->addWidget(customer_page_);
         // The team page shares the network endpoint with the tasks page.
         auto* tasks_page = make_tasks_page();
