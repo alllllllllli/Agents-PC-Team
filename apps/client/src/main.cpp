@@ -3,7 +3,9 @@
 #include "local_sessions.hpp"
 #include "session_index_sync.hpp"
 #include "session_list.hpp"
+#include "workspace_style.hpp"
 
+#include <QActionGroup>
 #include <QApplication>
 #include <QByteArray>
 #include <QBoxLayout>
@@ -29,6 +31,7 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QMenu>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -45,6 +48,7 @@
 #include <QStringList>
 #include <QTimer>
 #include <QTextEdit>
+#include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QUrlQuery>
@@ -191,6 +195,7 @@ public:
         resize(1120, 780);
 
         auto* root = new QWidget(this);
+        root->setObjectName("workspaceRoot");
         auto* layout = new QHBoxLayout(root);
         layout->setContentsMargins(16, 16, 16, 16);
         layout->setSpacing(16);
@@ -205,6 +210,7 @@ public:
         navigation_layout->setSpacing(10);
 
         auto* title = new QLabel("Agents-PC Team", navigation);
+        title->setObjectName("workspaceBrand");
         QFont title_font = title->font();
         title_font.setPointSize(16);
         title_font.setWeight(QFont::DemiBold);
@@ -222,6 +228,8 @@ public:
         add_page_navigation(navigation_layout, "任务", 2);
         add_page_navigation(navigation_layout, "会话", 3);
         navigation_layout->addStretch();
+        appearance_menu_ = make_appearance_menu();
+        navigation_layout->addWidget(make_appearance_button(navigation), 0, Qt::AlignLeft);
 
         customer_page_ = new CustomerPage(*network_, [this](const QString& request_id, const QString& message,
                                                            const QString& latest_clarification_id) {
@@ -238,37 +246,40 @@ public:
         auto* page_container_layout = new QVBoxLayout(page_container);
         page_container_layout->setContentsMargins(0, 0, 0, 0);
         page_container_layout->setSpacing(8);
-        mobile_page_selector_ = new QComboBox(page_container);
+        mobile_header_ = new QFrame(page_container);
+        mobile_header_->setObjectName("mobileNavigation");
+        auto* mobile_header_layout = new QHBoxLayout(mobile_header_);
+        mobile_header_layout->setContentsMargins(0, 0, 0, 0);
+        mobile_header_layout->setSpacing(4);
+        mobile_page_selector_ = new QComboBox(mobile_header_);
         mobile_page_selector_->addItems({"客服", "团队", "任务", "会话"});
         mobile_page_selector_->setMinimumHeight(42);
-        mobile_page_selector_->hide();
         connect(mobile_page_selector_, qOverload<int>(&QComboBox::activated),
                 this, [this](int index) { select_page(index); });
-        page_container_layout->addWidget(mobile_page_selector_);
+        mobile_header_layout->addWidget(mobile_page_selector_, 1);
+        for (std::size_t index = 0; index < mobile_navigation_buttons_.size(); ++index) {
+            auto* button = new QPushButton(mobile_page_selector_->itemText(static_cast<int>(index)), mobile_header_);
+            button->setObjectName("mobileNavButton");
+            button->setCheckable(true);
+            button->setChecked(index == 0);
+            button->setMinimumHeight(44);
+            connect(button, &QPushButton::clicked, this, [this, index] { select_page(static_cast<int>(index)); });
+            mobile_navigation_buttons_[index] = button;
+            mobile_header_layout->addWidget(button, 1);
+        }
+        auto* mobile_appearance = make_appearance_button(mobile_header_);
+        mobile_appearance->setMinimumHeight(44);
+        mobile_header_layout->addWidget(mobile_appearance);
+        page_container_layout->addWidget(mobile_header_);
         page_container_layout->addWidget(pages_, 1);
 
         layout->addWidget(navigation);
         layout->addWidget(page_container, 1);
         setCentralWidget(root);
         root_layout_ = layout;
-        update_responsive_layout();
-
-        setStyleSheet(R"(
-            QMainWindow, QWidget { background: #f4f5f7; color: #18212f; }
-            QFrame#navigation, QFrame#page, QFrame#taskCard {
-                background: #ffffff;
-                border: 1px solid #e4e7ec;
-                border-radius: 12px;
-            }
-            QLabel#muted { color: #687386; }
-            QLabel#pageTitle { font-size: 22px; font-weight: 600; }
-            QLabel#cardTitle { font-size: 15px; font-weight: 600; }
-            QPushButton#navButton { text-align: left; padding: 12px 14px; border: 0; border-radius: 8px; background: transparent; }
-            QPushButton#navButton:hover { background: #eef2f7; }
-            QPushButton#navButton:checked { background: #e9efff; color: #2347a5; font-weight: 600; }
-        )");
 
         QSettings settings;
+        apply_appearance(settings.value("appearance/style").toString() == "workspace");
         endpoint_input_->setText(settings.value("coordination/endpoint", "http://127.0.0.1:13090").toString());
         task_actor_input_->setText(settings.value("coordination/taskActor").toString());
         session_account_input_->setText(settings.value("sessionIndex/accountId").toString());
@@ -324,15 +335,67 @@ public:
     }
 
 private:
+    QMenu* make_appearance_menu() {
+        auto* menu = new QMenu(this);
+        auto* styles = new QActionGroup(menu);
+        classic_appearance_ = menu->addAction("经典界面");
+        workspace_appearance_ = menu->addAction("工作台界面");
+        for (auto* action : {classic_appearance_, workspace_appearance_}) {
+            action->setCheckable(true);
+            styles->addAction(action);
+        }
+        connect(styles, &QActionGroup::triggered, this, [this](QAction* action) {
+            const bool workspace = action == workspace_appearance_;
+            apply_appearance(workspace);
+            QSettings{}.setValue("appearance/style", workspace ? "workspace" : "classic");
+        });
+        return menu;
+    }
+
+    QToolButton* make_appearance_button(QWidget* parent) {
+        auto* button = new QToolButton(parent);
+        button->setObjectName("appearanceMenu");
+        button->setText("外观");
+        button->setMenu(appearance_menu_);
+        button->setPopupMode(QToolButton::InstantPopup);
+        return button;
+    }
+
+    void apply_appearance(bool workspace) {
+        workspace_style_ = workspace;
+        classic_appearance_->setChecked(!workspace);
+        workspace_appearance_->setChecked(workspace);
+        navigation_->setMinimumWidth(workspace ? 200 : 210);
+        navigation_->setMaximumWidth(workspace ? 224 : 280);
+        root_layout_->setSpacing(workspace ? 0 : 16);
+        setStyleSheet(workspace ? workspace_style_sheet() : QStringLiteral(R"(
+            QMainWindow, QWidget { background: #f4f5f7; color: #18212f; }
+            QFrame#navigation, QFrame#page, QFrame#taskCard {
+                background: #ffffff;
+                border: 1px solid #e4e7ec;
+                border-radius: 12px;
+            }
+            QLabel#muted { color: #687386; }
+            QLabel#pageTitle { font-size: 22px; font-weight: 600; }
+            QLabel#cardTitle { font-size: 15px; font-weight: 600; }
+            QPushButton#navButton { text-align: left; padding: 12px 14px; border: 0; border-radius: 8px; background: transparent; }
+            QPushButton#navButton:hover { background: #eef2f7; }
+            QPushButton#navButton:checked { background: #e9efff; color: #2347a5; font-weight: 600; }
+        )"));
+        update_responsive_layout();
+    }
+
     void update_responsive_layout() {
-        if (navigation_ == nullptr || mobile_page_selector_ == nullptr || root_layout_ == nullptr) return;
+        if (root_layout_ == nullptr) return;
         const bool compact = width() < 760;
         customer_page_->set_compact(compact);
         navigation_->setVisible(!compact);
-        mobile_page_selector_->setVisible(compact);
+        mobile_header_->setVisible(compact);
+        mobile_page_selector_->setVisible(!workspace_style_);
+        for (auto* button : mobile_navigation_buttons_) button->setVisible(workspace_style_);
         root_layout_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        root_layout_->setContentsMargins(compact ? 8 : 16, compact ? 8 : 16,
-                                         compact ? 8 : 16, compact ? 8 : 16);
+        const int shell_margin = workspace_style_ ? 0 : (compact ? 8 : 16);
+        root_layout_->setContentsMargins(shell_margin, shell_margin, shell_margin, shell_margin);
         if (connection_row_ != nullptr) {
             connection_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
             endpoint_input_->setMinimumHeight(compact ? 42 : 0);
@@ -348,8 +411,8 @@ private:
         team_connection_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
         for (int index = 0; index < pages_->count(); ++index) {
             if (auto* page_layout = qobject_cast<QBoxLayout*>(pages_->widget(index)->layout())) {
-                page_layout->setContentsMargins(compact ? 14 : 28, compact ? 14 : 28,
-                                                compact ? 14 : 28, compact ? 14 : 28);
+                const int page_margin = compact ? 14 : 28;
+                page_layout->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
             }
         }
     }
@@ -360,7 +423,9 @@ private:
             mobile_page_selector_->setCurrentIndex(index);
         }
         for (std::size_t i = 0; i < navigation_buttons_.size(); ++i) {
-            navigation_buttons_[i]->setChecked(static_cast<int>(i) == index);
+            const bool selected = static_cast<int>(i) == index;
+            navigation_buttons_[i]->setChecked(selected);
+            mobile_navigation_buttons_[i]->setChecked(selected);
         }
         if (index == 0) customer_page_->refresh();
         if (index == 1) refresh_team_roster(true);
@@ -414,6 +479,7 @@ private:
         connect(team_endpoint_input_, &QLineEdit::returnPressed, this, [this] { refresh_team_roster(true); });
 
         auto* pair = new QPushButton("配对此设备…", page);
+        pair->setProperty("primaryAction", true);
         pair->setMinimumHeight(36);
         connect(pair, &QPushButton::clicked, this, [this] { pair_device(); });
         team_connection_row_->addWidget(pair);
@@ -1020,6 +1086,7 @@ private:
         task_actions_ = new QBoxLayout(QBoxLayout::LeftToRight);
         auto* assign_task = new QPushButton("派发给设备…", page);
         auto* create_task = new QPushButton("新建任务", page);
+        create_task->setProperty("primaryAction", true);
         auto* claim_task = new QPushButton("认领任务 ID…", page);
         connect(assign_task, &QPushButton::clicked, this, [this] { prepare_assignment(); });
         connect(create_task, &QPushButton::clicked, this, [this] { create_service_task(); });
@@ -2013,6 +2080,7 @@ private:
         identity_detail->setObjectName("muted");
         identity_detail->setWordWrap(true);
         session_sync_button_ = new QPushButton("扫描并同步索引", page);
+        session_sync_button_->setProperty("primaryAction", true);
         connect(session_sync_button_, &QPushButton::clicked, this,
                 [this] { sync_local_session_indexes(); });
 
@@ -2387,6 +2455,11 @@ private:
     CustomerPage* customer_page_{};
     QStackedWidget* pages_{};
     std::array<QPushButton*, 4> navigation_buttons_{};
+    std::array<QPushButton*, 4> mobile_navigation_buttons_{};
+    QMenu* appearance_menu_{};
+    QAction* classic_appearance_{};
+    QAction* workspace_appearance_{};
+    bool workspace_style_{};
     QLabel* session_state_{};
     SessionList* session_list_{};
     QPushButton* session_refresh_{};
@@ -2401,6 +2474,7 @@ private:
 #endif
     QBoxLayout* root_layout_{};
     QFrame* navigation_{};
+    QFrame* mobile_header_{};
     QComboBox* mobile_page_selector_{};
     QBoxLayout* connection_row_{};
     QBoxLayout* task_actions_{};

@@ -2,6 +2,8 @@
 
 Start a personal team on a Windows PC, then pair your Android client to the same coordination service. You can use either client to see the roster and session indexes and send requests to the team. The coordinator and device worker run as separate processes from the repository.
 
+Use **外观 → 工作台界面** to try the alternate layout. It places navigation in a sidebar on wide windows and in a row of tabs at the top on narrow screens. The client remembers the appearance on each device. Choose **经典界面** to switch back.
+
 ## Start the service and pair Windows
 
 1. On the PC with the repository, install Node.js 22.5 or later and open PowerShell 7 in the repository root. Choose an owner token of at least 32 bytes and keep it available for pairing and team administration.

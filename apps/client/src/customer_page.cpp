@@ -20,6 +20,7 @@
 #include <QTimer>
 #include <QUrlQuery>
 #include <QUuid>
+#include <QVariant>
 #include <QVBoxLayout>
 
 #include <utility>
@@ -105,6 +106,7 @@ CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispa
 
     actions_ = new QBoxLayout(QBoxLayout::LeftToRight);
     submit_ = new QPushButton("提交需求…", this);
+    submit_->setProperty("primaryAction", true);
     refresh_ = new QPushButton("刷新需求", this);
     mode_ = new QPushButton("处理需求", this);
     actions_->addWidget(submit_);
@@ -291,6 +293,7 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
     auto* state = text_label(QString("%1 · %2").arg(request_status(status),
         date.toString("yyyy-MM-dd HH:mm")), card);
     state->setObjectName("cardTitle");
+    state->setProperty("requestState", status);
     layout->addWidget(state);
     const auto message = request.value("message").toString();
     const auto request_id = request.value("request_id").toString();
@@ -339,6 +342,7 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
         if (!request_id.isEmpty() && !progress.isEmpty() && status == "in_progress"
             && request.value("task_lifecycle").toString() == "open") {
             auto* cancel = new QPushButton("取消任务计划…", card);
+            cancel->setProperty("dangerAction", true);
             connect(cancel, &QPushButton::clicked, this, [this, request_id] { cancel_plan(request_id); });
             layout->addWidget(cancel, 0, Qt::AlignLeft);
         }
@@ -353,6 +357,7 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
             const auto task_brief = message.size() + clarification_context.size() <= 4000
                 ? message + clarification_context : message;
             auto* dispatch = new QPushButton("派发此需求…", card);
+            dispatch->setProperty("primaryAction", true);
             connect(dispatch, &QPushButton::clicked, this, [this, request_id, task_brief, latest_id] {
                 if (!active_reply_ && owner_mode_) dispatch_(request_id, task_brief, latest_id);
             });
@@ -363,11 +368,13 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
         } else if (result.isEmpty() && request.value("task_state").toString() == "accepted"
                    && request.value("task_lifecycle").toString() == "done") {
             auto* relay = new QPushButton("转达验收结果…", card);
+            relay->setProperty("primaryAction", true);
             connect(relay, &QPushButton::clicked, this, [this, request_id] { relay_result(request_id); });
             layout->addWidget(relay, 0, Qt::AlignLeft);
         }
     } else if (status == "needs_clarification" && !request_id.isEmpty() && !pending_clarification_id.isEmpty()) {
         auto* answer = new QPushButton("回复补充问题…", card);
+        answer->setProperty("primaryAction", true);
         connect(answer, &QPushButton::clicked, this, [this, request_id, pending_clarification_id] {
             answer_clarification(request_id, pending_clarification_id);
         });

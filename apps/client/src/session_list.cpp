@@ -7,6 +7,7 @@
 #include <QPushButton>
 #include <QScrollArea>
 #include <QScrollBar>
+#include <QVariant>
 #include <QVBoxLayout>
 #ifdef Q_OS_WIN
 #include <QDesktopServices>
@@ -23,6 +24,7 @@ constexpr qsizetype page_size = 50;
 QFrame* make_card(const QString& id, const QString& source, const QString& detail, qint64 updated_at) {
     auto* card = new QFrame;
     card->setObjectName("taskCard");
+    card->setProperty("uiRole", QStringLiteral("sessionCard"));
     auto* layout = new QVBoxLayout(card);
     layout->setContentsMargins(14, 10, 14, 10);
     layout->setSpacing(4);
@@ -35,6 +37,7 @@ QFrame* make_card(const QString& id, const QString& source, const QString& detai
     auto* metadata = new QLabel(QString("%1 · %2 · %3").arg(source, detail, timestamp), card);
     metadata->setTextFormat(Qt::PlainText);
     metadata->setObjectName("muted");
+    metadata->setProperty("uiRole", QStringLiteral("sessionMetadata"));
     metadata->setWordWrap(true);
     layout->addWidget(title);
     layout->addWidget(metadata);
@@ -78,6 +81,7 @@ SessionList::SessionList(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(0, 0, 0, 0);
     pager_ = new QWidget(this);
+    pager_->setProperty("uiRole", QStringLiteral("sessionPager"));
     auto* controls = new QHBoxLayout(pager_);
     controls->setContentsMargins(0, 0, 0, 0);
     previous_ = new QPushButton("上一页", pager_);
