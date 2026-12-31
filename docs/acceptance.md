@@ -9,7 +9,15 @@ Use the Windows Release client and Android ARM64 test APK built from the same Gi
 | Windows x64 Release ZIP | `6cef54073c1b738803652a0f3fe2bb87d623bc7bbf7cd83f8057a476b27ac987` |
 | Android ARM64 internal acceptance APK | `a8f4682335f7ea60cfac0e0382ab3731b899937519c0c96ff8c7899fbe85f4fe` |
 
-The extracted Windows ZIP opened the native window. The Android APK passed the independent manifest, v3 signature, Qt TLS and SQLite dependency, and 16 KiB ZIP and ELF alignment checks. It includes Qt-compatible OpenSSL 3.5.10 and uses a disposable internal signing certificate. Android installation and the physical-device workflows below are pending.
+The extracted Windows ZIP opened the native window. The Android APK passed the independent manifest, v3 signature, Qt TLS and SQLite dependency, and 16 KiB ZIP and ELF alignment checks. It includes Qt-compatible OpenSSL 3.5.10 and uses a disposable internal signing certificate.
+
+## Physical Android loopback result
+
+The matched ARM64 package installed cleanly and opened the native client on an S5 running Android API 32. The client paired through the Team page against a fresh coordination service using ADB loopback forwarding. After a cold relaunch, the server recorded a new heartbeat for the original device ID without a new pairing code.
+
+The Android customer page submitted an arithmetic request. A separately paired Windows worker ran OpenCode and submitted `72` as evidence. The owner used the coordination API to assign the task, accept the evidence, and publish `The result is 72.`. The service recorded the request as completed. The Android ADB connection dropped before the final reply could be checked in the phone UI.
+
+The physical run used a loopback coordination endpoint. The shared HTTPS endpoint, Windows client pairing and owner workflow, bidirectional indexes with a genuine DeepSeek Harness Mobile export, and the plan across two worker computers remain open acceptance items. The corresponding local logs are `build/physical-s5-2935da5/device-result.log` and `build/physical-s5-2935da5/customer-flow-result.log`.
 
 ## Prepare a private-network test endpoint
 
