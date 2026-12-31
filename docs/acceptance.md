@@ -2,12 +2,20 @@
 
 Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
 
+## Prepare a private-network test endpoint
+
+You can run the physical-device checks on a private network before the Sakura tunnel is available.
+
+1. Put the Windows client, Android phone, and worker computers on the same private network. Pick a coordination hostname that resolves to the server on each device. Use a certificate for that hostname with a chain trusted by the Windows and Android clients and the worker runtime.
+2. Follow [Start the HTTPS listener](connectivity.md#start-the-https-listener). In the same terminal, set `AGENTS_PC_TEAM_HOST` to the server's private interface address and `AGENTS_PC_TEAM_DATA_DIR` to a fresh test directory before starting coordination. If using a separate HTTPS reverse proxy, keep the coordination service on loopback and bind the proxy to the private interface.
+3. Run the [endpoint probe](connectivity.md#check-a-coordination-endpoint) from another computer on the private network. Use the same HTTPS origin on all clients and workers. Record this run as private-network acceptance and repeat the public checks from mobile data once the Sakura tunnel is ready.
+
 ## Check the installation
 
-1. Start coordination with `npm --prefix services/coordination start`. See the [local team setup](../README.md#run-a-local-team) for the owner token, or the [connectivity guide](connectivity.md) for a network deployment.
+1. Start coordination with `npm --prefix services/coordination start` using the selected network settings. See the [local team setup](../README.md#run-a-local-team) for the owner token.
 2. Launch the Windows client from the full extracted ZIP. Install the APK on the Android device. Enter the same coordination origin in **团队** on both clients.
 3. From **团队**, generate a separate one-time code for each client and pair using **配对此设备…**. Refresh the team roster and verify two device entries. Close and reopen each client, then verify both devices return online with their existing identities.
-4. Create a lead and a fixed member on the Windows worker device. Start the worker using [the setup instructions](../README.md#run-a-local-team) and confirm the roster shows it online. If the worker has its own pairing, give it a distinct name so it can be identified in the task detail.
+4. Pair the worker running on a separate computer and give it a distinct device name. Create a lead and a fixed member bound to that worker device. Start the worker using [the setup instructions](../README.md#run-a-local-team) and confirm the roster shows it online.
 
 ## Verify genuine session indexes in both directions
 
