@@ -34,7 +34,7 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 - Persist task state and event history across server restart and worker reconnect.
 - Document a local development and end-to-end verification path.
 
-Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and an Android ARM64 Debug APK have been built. The APK ran on an Android 14 emulator. Physical Android acceptance remains open.
+Windows and Android share bundled HTML pages and C++/Qt business logic. The previous Qt Widgets builds ran on Windows, an Android 14 emulator, and an Android API 32 phone. See the [acceptance guide](acceptance.md) for version-specific results and remaining cross-device checks.
 
 ## Milestone 4: Qt team client and multi-device operation
 

@@ -2,7 +2,7 @@
 
 Start a personal team on a Windows PC, then pair your Android client to the same coordination service. You can use either client to see the roster and session indexes and send requests to the team. The coordinator and device worker run as separate processes from the repository.
 
-Use **外观 → 工作台界面** to try the alternate layout. It places navigation in a sidebar on wide windows and in a row of tabs at the top on narrow screens. The client remembers the appearance on each device. Choose **经典界面** to switch back.
+The client places navigation in a sidebar on wide windows and along the bottom on narrow screens. Set the appearance for each device under **设置 → 外观**.
 
 ## Start the service and pair Windows
 
@@ -14,7 +14,7 @@ Use **外观 → 工作台界面** to try the alternate layout. It places naviga
    npm --prefix services/coordination start
    ```
 
-3. Extract the entire Windows Release ZIP and open `bin/agents_pc_team_client.exe`. To build the ZIP from source, see the [client build instructions](../README.md#build-the-c-client).
+3. Install the Microsoft Edge WebView2 Runtime if the PC does not have it. Extract the entire Windows Release ZIP and open `bin/agents_pc_team_client.exe`. See the [client build instructions](../README.md#build-the-c-client).
 4. In **团队**, enter `http://127.0.0.1:13090`. Choose **生成配对码…**, enter the owner token, and use the resulting code in **配对此设备…**. Select **刷新团队** and check that your Windows device appears.
 
 ## Pair Android and sync indexes

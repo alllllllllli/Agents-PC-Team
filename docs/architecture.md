@@ -16,9 +16,9 @@ Accepts customer requests and relays updates. It creates a request for the lead 
 
 Owns the team roster, hierarchy, assignments, task dependencies, and acceptance decisions. It provides the main view for the lead agent and emits team events for other product surfaces.
 
-### Mobile client
+### Windows and Android clients
 
-Provides Android access to the customer-service conversation, team graph, task board, device availability, activity, approvals, and account session index. Windows and Android share the native Qt Widgets application and C++ contracts.
+Provides the customer-service conversation, team graph, task board, device availability, activity, approvals, and account session index. Both platforms load the same bundled HTML interface. The C++/Qt host sends view state and invokes business actions. Coordination requests, session files, and saved credentials are handled by the host.
 
 ### Coordination service
 

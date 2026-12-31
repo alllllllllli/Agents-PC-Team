@@ -1,4 +1,5 @@
 #include "session_list.hpp"
+#include "web_window.hpp"
 
 #include <QDateTime>
 #include <QFrame>
@@ -11,7 +12,6 @@
 #include <QVBoxLayout>
 #ifdef Q_OS_WIN
 #include <QDesktopServices>
-#include <QMessageBox>
 #endif
 
 #include <algorithm>
@@ -57,7 +57,7 @@ QFrame* session_card(const LocalSessionSummary& session) {
         auto* open = new QPushButton("在 Codex 中打开…", card);
         QObject::connect(open, &QPushButton::clicked, card, [card, resume_id] {
             const auto error = start_local_codex_session(resume_id);
-            if (!error.isEmpty()) QMessageBox::warning(card, "打开会话", error);
+            if (!error.isEmpty()) WebWindow::warning(card, "打开会话", error);
         });
         layout->addWidget(open, 0, Qt::AlignLeft);
     } else if (const auto url = local_desktop_session_url(session); url.isValid()) {
@@ -65,7 +65,7 @@ QFrame* session_card(const LocalSessionSummary& session) {
         auto* open = new QPushButton(QString("在 %1 中打开…").arg(source), card);
         QObject::connect(open, &QPushButton::clicked, card, [card, url, source] {
             if (!QDesktopServices::openUrl(url)) {
-                QMessageBox::warning(card, "打开会话",
+                WebWindow::warning(card, "打开会话",
                     QString("无法打开 %1 桌面版。请检查安装。").arg(source));
             }
         });

@@ -32,6 +32,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Release install failed with exit code $LASTEXITCODE." }
 
     $requiredFiles = @(
+        'LICENSE',
+        'licenses/Qt/LGPL-3.0-only.txt',
+        'licenses/Qt/GPL-3.0-only.txt',
+        'licenses/Qt/NOTICE.md',
+        'licenses/WebView2/LICENSE.txt',
+        'licenses/WebView2/NOTICE.txt',
         'bin/agents_pc_team_client.exe',
         'bin/Qt6Gui.dll',
         'bin/Qt6Network.dll',

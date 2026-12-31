@@ -1,10 +1,10 @@
 #include "customer_page.hpp"
+#include "web_window.hpp"
 
 #include <QApplication>
 #include <QCryptographicHash>
 #include <QDateTime>
 #include <QFrame>
-#include <QInputDialog>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLabel>
@@ -159,7 +159,7 @@ void CustomerPage::set_connection(const QUrl& service, const QString& account,
     if (owner_token_.isEmpty()) owner_mode_ = false;
     if (device_token_.isEmpty() && !owner_token_.isEmpty()) owner_mode_ = true;
     clear_requests();
-    if (isVisible()) refresh();
+    if (WebWindow::is_active_page(this)) refresh();
     else update_controls();
 }
 
@@ -250,7 +250,8 @@ void CustomerPage::read_requests(bool append, const QString& success_message) {
 }
 
 void CustomerPage::refresh_recent_requests() {
-    if (!isVisible() || has_loaded_history_ || active_reply_ || refresh_reply_ || QApplication::activeModalWidget()) return;
+    if (!WebWindow::is_active_page(this) || has_loaded_history_ || active_reply_ || refresh_reply_
+        || QApplication::activeModalWidget() || WebWindow::has_active_dialog()) return;
     const auto token = owner_mode_ ? owner_token_ : device_token_;
     if (service_.isEmpty() || token.isEmpty()) return;
 
@@ -263,7 +264,8 @@ void CustomerPage::refresh_recent_requests() {
         reply->deleteLater();
         if (refresh_reply_ != reply) return;
         refresh_reply_.clear();
-        if (!error.isEmpty() || !isVisible() || active_reply_ || has_loaded_history_ || QApplication::activeModalWidget()
+        if (!error.isEmpty() || !WebWindow::is_active_page(this) || active_reply_ || has_loaded_history_
+            || QApplication::activeModalWidget() || WebWindow::has_active_dialog()
             || !object.value("requests").isArray()) return;
 
         const auto page = object.value("requests").toArray();
@@ -386,7 +388,7 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
 void CustomerPage::submit_request() {
     if (active_reply_ || owner_mode_ || device_token_.isEmpty()) return;
     bool confirmed = false;
-    const auto message = QInputDialog::getMultiLineText(this, "提交需求", "描述你希望团队完成的工作",
+    const auto message = WebWindow::multi_line_text(this, "提交需求", "描述你希望团队完成的工作",
         {}, &confirmed).trimmed();
     if (!confirmed) return;
     if (message.isEmpty() || message.size() > 4000) {
@@ -406,7 +408,7 @@ void CustomerPage::submit_request() {
 void CustomerPage::ask_clarification(const QString& request_id, const QString& latest_clarification_id) {
     if (active_reply_ || !owner_mode_ || owner_token_.isEmpty()) return;
     bool confirmed = false;
-    const auto question = QInputDialog::getMultiLineText(this, "请需求方补充", "需要需求方补充哪些信息？",
+    const auto question = WebWindow::multi_line_text(this, "请需求方补充", "需要需求方补充哪些信息？",
         {}, &confirmed).trimmed();
     if (!confirmed) return;
     if (question.isEmpty() || question.size() > max_clarification_length) {
@@ -430,7 +432,7 @@ void CustomerPage::ask_clarification(const QString& request_id, const QString& l
 void CustomerPage::answer_clarification(const QString& request_id, const QString& clarification_id) {
     if (active_reply_ || owner_mode_ || device_token_.isEmpty()) return;
     bool confirmed = false;
-    const auto answer = QInputDialog::getMultiLineText(this, "回复补充问题", "填写补充信息",
+    const auto answer = WebWindow::multi_line_text(this, "回复补充问题", "填写补充信息",
         {}, &confirmed).trimmed();
     if (!confirmed) return;
     if (answer.isEmpty() || answer.size() > max_clarification_length) {
@@ -444,7 +446,7 @@ void CustomerPage::answer_clarification(const QString& request_id, const QString
 void CustomerPage::link_request(const QString& request_id) {
     if (active_reply_ || !owner_mode_ || owner_token_.isEmpty()) return;
     bool confirmed = false;
-    const auto task = QInputDialog::getText(this, "关联已派发任务", "任务页派发后显示的任务 ID",
+    const auto task = WebWindow::text(this, "关联已派发任务", "任务页派发后显示的任务 ID",
         QLineEdit::Normal, {}, &confirmed).trimmed();
     if (!confirmed) return;
     if (task.isEmpty() || task.size() > 128) {
@@ -459,7 +461,7 @@ void CustomerPage::cancel_plan(const QString& request_id) {
     const auto service = service_;
     const auto account = account_;
     const auto token = owner_token_;
-    const auto choice = QMessageBox::question(this, "取消任务计划",
+    const auto choice = WebWindow::question(this, "取消任务计划",
         "停止这项需求的所有未完成任务和正在执行的子任务？已验收的结果会保留。",
         QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
     if (choice != QMessageBox::Yes || !owner_mode_ || service_ != service || account_ != account
@@ -470,7 +472,7 @@ void CustomerPage::cancel_plan(const QString& request_id) {
 void CustomerPage::relay_result(const QString& request_id) {
     if (active_reply_ || !owner_mode_ || owner_token_.isEmpty()) return;
     bool confirmed = false;
-    const auto message = QInputDialog::getMultiLineText(this, "转达验收结果", "写给需求方的回复",
+    const auto message = WebWindow::multi_line_text(this, "转达验收结果", "写给需求方的回复",
         {}, &confirmed).trimmed();
     if (!confirmed) return;
     if (message.isEmpty() || message.size() > 8000) {

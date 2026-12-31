@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>Agents-PC Team</title>
+  <link rel="stylesheet" href="styles.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="app-shell">
+    <aside class="sidebar">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+        <span class="brand-name">Agents-PC Team</span>
+      </div>
+      <nav class="navigation" aria-label="工作台">
+        <button type="button" class="nav-button is-active" data-page="customer" aria-current="page" aria-controls="customer-view">
+          <span class="icon icon-chat" aria-hidden="true"></span><span>客服</span>
+        </button>
+        <button type="button" class="nav-button" data-page="team" aria-controls="team-view">
+          <span class="icon icon-team" aria-hidden="true"></span><span>团队</span>
+        </button>
+        <button type="button" class="nav-button" data-page="tasks" aria-controls="tasks-view">
+          <span class="icon icon-tasks" aria-hidden="true"></span><span>任务</span>
+        </button>
+        <button type="button" class="nav-button" data-page="sessions" aria-controls="sessions-view">
+          <span class="icon icon-sessions" aria-hidden="true"></span><span>会话</span>
+        </button>
+        <button type="button" class="nav-button nav-settings" data-page="settings" aria-controls="settings-view">
+          <span class="icon icon-settings" aria-hidden="true"></span><span>设置</span>
+        </button>
+      </nav>
+      <div class="sidebar-footer">
+        <span class="status-dot" id="sidebar-status-dot" aria-hidden="true"></span>
+        <span id="service-status" role="status">协调服务待验证</span>
+      </div>
+    </aside>
+
+    <main class="main" id="main">
+      <header class="topbar">
+        <h1 id="page-title">客服</h1>
+        <p id="mobile-service-status" class="mobile-service-status" role="status">协调服务待验证</p>
+      </header>
+
+      <div class="main-content">
+        <section id="customer-view" class="page-view" data-view="customer" aria-labelledby="page-title">
+          <div class="page-overview overview-customer">
+            <div class="overview-copy"><h2>需求与回复</h2><p>提交需求，答复补充问题，查看团队验收后的结果。</p></div>
+          </div>
+          <div id="customer-content" class="view-content" data-content="customer" data-loading-label="正在连接应用…"></div>
+        </section>
+
+        <section id="team-view" class="page-view" data-view="team" aria-labelledby="page-title" hidden>
+          <div class="page-overview overview-team">
+            <div class="overview-copy"><h2>成员与设备</h2><p>配对设备，查看团队层级和各成员负责的任务。</p></div>
+          </div>
+          <div id="team-content" class="view-content" data-content="team" data-loading-label="正在连接应用…"></div>
+        </section>
+
+        <section id="tasks-view" class="page-view" data-view="tasks" aria-labelledby="page-title" hidden>
+          <div class="page-overview overview-tasks">
+            <div class="overview-copy"><h2>派发与验收</h2><p>派发或认领任务，查看执行证据和验收结果。</p></div>
+          </div>
+          <div id="tasks-content" class="view-content" data-content="tasks" data-loading-label="正在连接应用…"></div>
+        </section>
+
+        <section id="sessions-view" class="page-view" data-view="sessions" aria-labelledby="page-title" hidden>
+          <div class="page-overview overview-sessions">
+            <div class="overview-copy"><h2>设备会话索引</h2><p>扫描本机会话，或查看其他设备同步的会话索引。</p></div>
+          </div>
+          <div id="sessions-content" class="view-content" data-content="sessions" data-loading-label="正在连接应用…"></div>
+        </section>
+
+        <section id="settings-view" class="page-view" data-view="settings" aria-labelledby="page-title" hidden>
+          <div class="settings-grid">
+            <section class="panel setting-panel" aria-labelledby="connection-title">
+              <div class="panel-heading">
+                <span class="setting-icon icon icon-team" aria-hidden="true"></span>
+                <div><h2 id="connection-title">连接与同步</h2><p>设置协调服务地址和此设备的账号凭证。</p></div>
+              </div>
+              <div id="settings-content" class="view-content" data-content="settings" data-loading-label="正在连接应用…"></div>
+            </section>
+
+            <section class="panel setting-panel" aria-labelledby="appearance-title">
+              <div class="panel-heading">
+                <span class="setting-icon icon icon-settings" aria-hidden="true"></span>
+                <div><h2 id="appearance-title">外观</h2></div>
+              </div>
+              <label class="form-field appearance-field" for="theme">
+                <span>颜色模式</span>
+                <select id="theme" name="theme">
+                  <option value="system">跟随系统</option>
+                  <option value="light">浅色</option>
+                  <option value="dark">深色</option>
+                </select>
+              </label>
+            </section>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <dialog id="dialog" class="modal" aria-labelledby="dialog-title">
+    <div class="dialog-header">
+      <h2 id="dialog-title"></h2>
+      <button type="button" id="dialog-close" class="button button-quiet icon-button" aria-label="关闭"><span class="icon icon-close" aria-hidden="true"></span></button>
+    </div>
+    <div id="dialog-body" class="dialog-body"></div>
+  </dialog>
+</body>
+</html>

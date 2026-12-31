@@ -2,7 +2,7 @@
 
 Agents-PC Team is a multi-device agent team system. A customer-facing AI receives requests and relays them to a lead agent. The lead agent plans work, delegates it to fixed team members, coordinates temporary subagents, and verifies the results. A shared team view shows ownership, device, current task, and status.
 
-The repository is a new product with shared C++20 contracts and a Windows/Android client direction built around one native Qt Widgets application. Existing projects are implementation references. Code migration will keep each component's provenance, license, tests, and adapter boundary visible.
+Agents-PC Team uses shared C++20 contracts and one HTML, CSS, and JavaScript interface for Windows and Android. Qt hosts the interface and handles coordination, device credentials, and local session discovery.
 
 Use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
 
@@ -40,7 +40,7 @@ flowchart LR
 
 ```text
 apps/
-  client/              Shared Windows and Android C++/Qt Widgets application
+  client/              Shared HTML interface and Windows/Android C++/Qt host
 services/
   coordination/        Task dispatch, handoff, leases, and acceptance
   worker-control/      Device worker for assigned Codex and OpenCode tasks
@@ -51,7 +51,7 @@ packages/
 docs/
 ```
 
-The native Qt client pairs devices, updates presence, and shows the live team roster and task board. The Windows client discovers session indexes from OpenCode, Codex, DeepSeek Harness, and WorkBuddy. Its durable local cache tracks uploads and downloads account-scoped changes. The coordination service supports assignment, worker execution, and evidence review. Both Codex and OpenCode have completed the worker workflow against the local coordination service using their installed CLIs. See the [roadmap](docs/roadmap.md) for the remaining Windows and Android acceptance work.
+The client pairs devices, updates presence, and shows the live team roster and task board. The Windows client discovers session indexes from OpenCode, Codex, DeepSeek Harness, and WorkBuddy. Its durable local cache tracks uploads and downloads account-scoped changes. The coordination service supports assignment, worker execution, and evidence review. Both Codex and OpenCode have completed the worker workflow against the local coordination service using their installed CLIs. See the [roadmap](docs/roadmap.md) for the remaining Windows and Android acceptance work.
 
 ## License and acknowledgments
 
@@ -61,9 +61,10 @@ Agents-PC Team is available under the [MIT License](LICENSE). Imported coordinat
 - [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) and its [Sakura FRP fork branch](https://github.com/alllllllllli/dsh-Go/tree/codex/sakura-frp-relay) informed the client, device pairing, and relay design.
 - [dsh-html-panel](https://github.com/alllllllllli/dsh-html-panel), [dsh-hive-lite](https://github.com/alllllllllli/dsh-hive-lite), and [Living-Dream-DSH](https://github.com/alllllllllli/Living-Dream-DSH) informed the lead console, polling workers, and remote-access setup, respectively.
 - [Emil Kowalski's UI skills](https://github.com/emilkowalski/skills) informed the workspace appearance and interaction design.
-- The native client uses [Qt](https://www.qt.io/). The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.
+- The client uses [Qt](https://www.qt.io/) for its C++ host, [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) on Windows, and [Android WebView](https://developer.android.com/reference/android/webkit/WebView) on Android. The Android client also uses [OpenSSL](https://openssl-library.org/) for HTTPS. The Windows ZIP carries the Qt and WebView2 notices under `licenses/`. The Android APK carries the Qt and OpenSSL notices under `assets/licenses/`.
+- The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.
 
-See the [source inventory](docs/source-inventory.md) for upstream revisions and how each reference was used.
+See the [source inventory](docs/source-inventory.md) for upstream revisions and the [Qt](licenses/Qt/NOTICE.md) and [OpenSSL](licenses/OpenSSL/NOTICE.md) notices for their license and source details.
 
 ## Design principles
 
@@ -85,6 +86,8 @@ The shared team contracts and read-only session index scanner build with MSVC an
 Session index synchronization sends source, device, session, and revision metadata. Titles, local paths, and transcripts stay on the source device. The service accepts paired tokens and credentials preconfigured with AGENTS_PC_TEAM_DEVICE_CREDENTIALS.
 
 Build the client with Qt 6.12.1. The presets use the MSVC 2022 x64 kit on Windows and the Android arm64-v8a kit, NDK 27.2.12479018, and JDK 21 for Android. [Qt for Android](https://doc.qt.io/qt-6/android.html)
+
+Windows builds download a pinned WebView2 SDK. To use an extracted local copy, pass `-DAGENTS_PC_TEAM_WEBVIEW2_SDK=F:/tools/webview2-sdk/1.0.3537.50` when configuring. Install the Evergreen WebView2 Runtime on the target Windows machine. The Android client uses the device's WebView provider. [WebView2 Runtime distribution](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
 
 Run `npm run smoke` from `services/coordination` to verify local health, cross-device index synchronization, account isolation, and recovery of paired devices, task evidence, and customer replies. The smoke test uses temporary credentials and storage. The [connectivity guide](docs/connectivity.md#back-up-and-restore-the-coordination-service) covers backing up a running deployment's data after a clean shutdown.
 
@@ -161,7 +164,7 @@ On Windows, an installed OpenCode desktop client can provide `opencode-cli.exe`.
 
 Codex and OpenCode workers can delegate work to [temporary subagents](docs/temporary-subagents.md) on the same device and review their evidence before submitting the parent task.
 
-Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build a self-contained Windows client ZIP. The coordination service and worker run from this repository.
+Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build the Windows client ZIP with its Qt dependencies. The coordination service and worker run from this repository.
 
 ## Back up a Git checkpoint
 

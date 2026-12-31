@@ -110,7 +110,7 @@ function Assert-Arm64LoadAlignment([System.IO.Compression.ZipArchiveEntry] $Entr
     }
 }
 
-function Assert-ReleaseApk([string] $Path, [switch] $Signed) {
+function Assert-ReleaseApk([string] $Path, [switch] $Signed, [switch] $WithNotices) {
     $app = & $aapt dump badging $Path
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the Android APK manifest.' }
     if (-not ($app -match "^package: name='team\.agentspc\.client'") -or
@@ -123,6 +123,22 @@ function Assert-ReleaseApk([string] $Path, [switch] $Signed) {
 
     $archive = [System.IO.Compression.ZipFile]::OpenRead($Path)
     try {
+        if ($WithNotices) {
+            $notices = @(
+                'Agents-PC-Team/LICENSE',
+                'Qt/LGPL-3.0-only.txt',
+                'Qt/GPL-3.0-only.txt',
+                'Qt/NOTICE.md',
+                'OpenSSL/LICENSE.txt',
+                'OpenSSL/NOTICE.md'
+            )
+            foreach ($notice in $notices) {
+                $entry = $archive.GetEntry("assets/licenses/$notice")
+                if (-not $entry -or -not $entry.Length) {
+                    throw "Android APK is missing the license or notice $notice."
+                }
+            }
+        }
         $required = @(
             'libagents_pc_team_client_arm64-v8a.so',
             'libc++_shared.so',
@@ -212,7 +228,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Android Release build failed.' }
 
     $unsigned = Join-Path $repositoryRoot 'build/android-arm64-release/apps/client/android-build/agents_pc_team_client.apk'
-    Assert-ReleaseApk -Path $unsigned
+    Assert-ReleaseApk -Path $unsigned -WithNotices
 
     $packageRun = Join-Path $repositoryRoot ('build/android-packages/' + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '-' + [guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Path $packageRun -Force | Out-Null
@@ -239,7 +255,7 @@ try {
             }
         }
 
-        Assert-ReleaseApk -Path $unverified -Signed
+        Assert-ReleaseApk -Path $unverified -Signed -WithNotices
         Move-Item -LiteralPath $unverified -Destination $release
         Get-FileHash -Algorithm SHA256 -LiteralPath $release
     } finally {

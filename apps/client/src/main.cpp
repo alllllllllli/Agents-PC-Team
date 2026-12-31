@@ -3,9 +3,9 @@
 #include "local_sessions.hpp"
 #include "session_index_sync.hpp"
 #include "session_list.hpp"
-#include "workspace_style.hpp"
+#include "web_window.hpp"
+#include "html_host.hpp"
 
-#include <QActionGroup>
 #include <QApplication>
 #include <QByteArray>
 #include <QBoxLayout>
@@ -19,7 +19,6 @@
 #include <QFileDialog>
 #endif
 #include <QFutureWatcher>
-#include <QFont>
 #include <QFormLayout>
 #include <QFrame>
 #include <QHash>
@@ -27,11 +26,9 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QHBoxLayout>
-#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
-#include <QMenu>
 #include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -39,7 +36,6 @@
 #include <QPushButton>
 #include <QPointer>
 #include <QRegularExpression>
-#include <QResizeEvent>
 #include <QScrollArea>
 #include <QSettings>
 #include <QSignalBlocker>
@@ -48,7 +44,6 @@
 #include <QStringList>
 #include <QTimer>
 #include <QTextEdit>
-#include <QToolButton>
 #include <QTreeWidget>
 #include <QUrl>
 #include <QUrlQuery>
@@ -57,7 +52,6 @@
 #include <QWidget>
 #include <QtConcurrent/QtConcurrentRun>
 
-#include <array>
 #include <optional>
 
 namespace {
@@ -194,92 +188,32 @@ public:
         setWindowTitle("Agents-PC Team");
         resize(1120, 780);
 
-        auto* root = new QWidget(this);
-        root->setObjectName("workspaceRoot");
-        auto* layout = new QHBoxLayout(root);
-        layout->setContentsMargins(16, 16, 16, 16);
-        layout->setSpacing(16);
-
-        auto* navigation = new QFrame(root);
-        navigation_ = navigation;
-        navigation->setObjectName("navigation");
-        navigation->setMinimumWidth(210);
-        navigation->setMaximumWidth(280);
-        auto* navigation_layout = new QVBoxLayout(navigation);
-        navigation_layout->setContentsMargins(18, 22, 18, 18);
-        navigation_layout->setSpacing(10);
-
-        auto* title = new QLabel("Agents-PC Team", navigation);
-        title->setObjectName("workspaceBrand");
-        QFont title_font = title->font();
-        title_font.setPointSize(16);
-        title_font.setWeight(QFont::DemiBold);
-        title->setFont(title_font);
-
-        service_status_ = new QLabel("任务服务状态未验证", navigation);
-        service_status_->setObjectName("muted");
-        navigation_layout->addWidget(title);
-        navigation_layout->addWidget(service_status_);
-        navigation_layout->addSpacing(22);
-
-        pages_ = new QStackedWidget(root);
-        add_page_navigation(navigation_layout, "客服", 0);
-        add_page_navigation(navigation_layout, "团队", 1);
-        add_page_navigation(navigation_layout, "任务", 2);
-        add_page_navigation(navigation_layout, "会话", 3);
-        navigation_layout->addStretch();
-        appearance_menu_ = make_appearance_menu();
-        navigation_layout->addWidget(make_appearance_button(navigation), 0, Qt::AlignLeft);
-
+        service_status_ = new QLabel("任务服务状态未验证", this);
+        service_status_->hide();
+        pages_ = new QStackedWidget(this);
+        pages_->hide();
         customer_page_ = new CustomerPage(*network_, [this](const QString& request_id, const QString& message,
                                                            const QString& latest_clarification_id) {
             prepare_assignment(request_id, message, latest_clarification_id);
         }, [this](const QString& task_id) { show_task_details(task_id); }, pages_);
         pages_->addWidget(customer_page_);
-        // The team page shares the network endpoint with the tasks page.
         auto* tasks_page = make_tasks_page();
         pages_->addWidget(make_team_page());
         pages_->addWidget(tasks_page);
         pages_->addWidget(make_sessions_page());
 
-        auto* page_container = new QWidget(root);
-        auto* page_container_layout = new QVBoxLayout(page_container);
-        page_container_layout->setContentsMargins(0, 0, 0, 0);
-        page_container_layout->setSpacing(8);
-        mobile_header_ = new QFrame(page_container);
-        mobile_header_->setObjectName("mobileNavigation");
-        auto* mobile_header_layout = new QHBoxLayout(mobile_header_);
-        mobile_header_layout->setContentsMargins(0, 0, 0, 0);
-        mobile_header_layout->setSpacing(4);
-        mobile_page_selector_ = new QComboBox(mobile_header_);
-        mobile_page_selector_->addItems({"客服", "团队", "任务", "会话"});
-        mobile_page_selector_->setMinimumHeight(42);
-        connect(mobile_page_selector_, qOverload<int>(&QComboBox::activated),
-                this, [this](int index) { select_page(index); });
-        mobile_header_layout->addWidget(mobile_page_selector_, 1);
-        for (std::size_t index = 0; index < mobile_navigation_buttons_.size(); ++index) {
-            auto* button = new QPushButton(mobile_page_selector_->itemText(static_cast<int>(index)), mobile_header_);
-            button->setObjectName("mobileNavButton");
-            button->setCheckable(true);
-            button->setChecked(index == 0);
-            button->setMinimumHeight(44);
-            connect(button, &QPushButton::clicked, this, [this, index] { select_page(static_cast<int>(index)); });
-            mobile_navigation_buttons_[index] = button;
-            mobile_header_layout->addWidget(button, 1);
-        }
-        auto* mobile_appearance = make_appearance_button(mobile_header_);
-        mobile_appearance->setMinimumHeight(44);
-        mobile_header_layout->addWidget(mobile_appearance);
-        page_container_layout->addWidget(mobile_header_);
-        page_container_layout->addWidget(pages_, 1);
-
-        layout->addWidget(navigation);
-        layout->addWidget(page_container, 1);
-        setCentralWidget(root);
-        root_layout_ = layout;
+        endpoint_input_->setAccessibleName("协调服务地址");
+        token_input_->setAccessibleName("拥有者服务密钥");
+        task_actor_input_->setAccessibleName("任务操作者");
+        session_account_input_->setAccessibleName("账号标识");
+        session_device_input_->setAccessibleName("设备标识");
+        session_token_input_->setAccessibleName("设备凭证");
+        auto* bridge = new WebWindow(pages_, service_status_, [this](int index) { select_page(index); },
+            {endpoint_input_, token_input_, task_actor_input_, session_account_input_, session_device_input_,
+             session_token_input_, session_auto_sync_}, this);
+        setCentralWidget(create_html_host(*bridge, this));
 
         QSettings settings;
-        apply_appearance(settings.value("appearance/style").toString() == "workspace");
         endpoint_input_->setText(settings.value("coordination/endpoint", "http://127.0.0.1:13090").toString());
         task_actor_input_->setText(settings.value("coordination/taskActor").toString());
         session_account_input_->setText(settings.value("sessionIndex/accountId").toString());
@@ -335,121 +269,14 @@ public:
     }
 
 private:
-    QMenu* make_appearance_menu() {
-        auto* menu = new QMenu(this);
-        auto* styles = new QActionGroup(menu);
-        classic_appearance_ = menu->addAction("经典界面");
-        workspace_appearance_ = menu->addAction("工作台界面");
-        for (auto* action : {classic_appearance_, workspace_appearance_}) {
-            action->setCheckable(true);
-            styles->addAction(action);
-        }
-        connect(styles, &QActionGroup::triggered, this, [this](QAction* action) {
-            const bool workspace = action == workspace_appearance_;
-            apply_appearance(workspace);
-            QSettings{}.setValue("appearance/style", workspace ? "workspace" : "classic");
-        });
-        return menu;
-    }
-
-    QToolButton* make_appearance_button(QWidget* parent) {
-        auto* button = new QToolButton(parent);
-        button->setObjectName("appearanceMenu");
-        button->setText("外观");
-        button->setMenu(appearance_menu_);
-        button->setPopupMode(QToolButton::InstantPopup);
-        return button;
-    }
-
-    void apply_appearance(bool workspace) {
-        workspace_style_ = workspace;
-        classic_appearance_->setChecked(!workspace);
-        workspace_appearance_->setChecked(workspace);
-        navigation_->setMinimumWidth(workspace ? 200 : 210);
-        navigation_->setMaximumWidth(workspace ? 224 : 280);
-        root_layout_->setSpacing(workspace ? 0 : 16);
-        setStyleSheet(workspace ? workspace_style_sheet() : QStringLiteral(R"(
-            QMainWindow, QWidget { background: #f4f5f7; color: #18212f; }
-            QFrame#navigation, QFrame#page, QFrame#taskCard {
-                background: #ffffff;
-                border: 1px solid #e4e7ec;
-                border-radius: 12px;
-            }
-            QLabel#muted { color: #687386; }
-            QLabel#pageTitle { font-size: 22px; font-weight: 600; }
-            QLabel#cardTitle { font-size: 15px; font-weight: 600; }
-            QPushButton#navButton { text-align: left; padding: 12px 14px; border: 0; border-radius: 8px; background: transparent; }
-            QPushButton#navButton:hover { background: #eef2f7; }
-            QPushButton#navButton:checked { background: #e9efff; color: #2347a5; font-weight: 600; }
-        )"));
-        update_responsive_layout();
-    }
-
-    void update_responsive_layout() {
-        if (root_layout_ == nullptr) return;
-        const bool compact = width() < 760;
-        customer_page_->set_compact(compact);
-        navigation_->setVisible(!compact);
-        mobile_header_->setVisible(compact);
-        mobile_page_selector_->setVisible(!workspace_style_);
-        for (auto* button : mobile_navigation_buttons_) button->setVisible(workspace_style_);
-        root_layout_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        const int shell_margin = workspace_style_ ? 0 : (compact ? 8 : 16);
-        root_layout_->setContentsMargins(shell_margin, shell_margin, shell_margin, shell_margin);
-        if (connection_row_ != nullptr) {
-            connection_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-            endpoint_input_->setMinimumHeight(compact ? 42 : 0);
-            token_input_->setMinimumHeight(compact ? 42 : 0);
-            task_actor_input_->setMinimumHeight(compact ? 42 : 0);
-        }
-        task_actions_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        if (identity_row_ != nullptr) {
-            identity_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-            session_account_input_->setMinimumHeight(compact ? 42 : 0);
-            session_device_input_->setMinimumHeight(compact ? 42 : 0);
-        }
-        team_connection_row_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-        for (int index = 0; index < pages_->count(); ++index) {
-            if (auto* page_layout = qobject_cast<QBoxLayout*>(pages_->widget(index)->layout())) {
-                const int page_margin = compact ? 14 : 28;
-                page_layout->setContentsMargins(page_margin, page_margin, page_margin, page_margin);
-            }
-        }
-    }
-
     void select_page(int index) {
         pages_->setCurrentIndex(index);
-        if (mobile_page_selector_->currentIndex() != index) {
-            mobile_page_selector_->setCurrentIndex(index);
-        }
-        for (std::size_t i = 0; i < navigation_buttons_.size(); ++i) {
-            const bool selected = static_cast<int>(i) == index;
-            navigation_buttons_[i]->setChecked(selected);
-            mobile_navigation_buttons_[i]->setChecked(selected);
-        }
         if (index == 0) customer_page_->refresh();
         if (index == 1) refresh_team_roster(true);
         if (index == 2) load_tasks();
         if (index == 3) load_local_sessions();
     }
 
-    void add_page_navigation(QVBoxLayout* layout, const QString& label, int index) {
-        auto* button = new QPushButton(label, this);
-        button->setObjectName("navButton");
-        button->setCheckable(true);
-        button->setChecked(index == 0);
-        button->setMinimumHeight(48);
-        navigation_buttons_[static_cast<std::size_t>(index)] = button;
-        connect(button, &QPushButton::clicked, this, [this, index] {
-            select_page(index);
-        });
-        layout->addWidget(button);
-    }
-
-    void resizeEvent(QResizeEvent* event) override {
-        QMainWindow::resizeEvent(event);
-        update_responsive_layout();
-    }
 
     void update_customer_connection() {
         const auto endpoint = device_service_url(endpoint_input_->text());
@@ -469,11 +296,11 @@ private:
         title->setObjectName("pageTitle");
         layout->addWidget(title);
 
-        team_connection_row_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        auto* team_connection_row = new QBoxLayout(QBoxLayout::LeftToRight);
         team_endpoint_input_ = new QLineEdit(page);
         team_endpoint_input_->setPlaceholderText("协调服务地址");
         team_endpoint_input_->setMinimumHeight(36);
-        team_connection_row_->addWidget(team_endpoint_input_, 1);
+        team_connection_row->addWidget(team_endpoint_input_, 1);
         connect(team_endpoint_input_, &QLineEdit::textChanged, endpoint_input_, &QLineEdit::setText);
         connect(endpoint_input_, &QLineEdit::textChanged, team_endpoint_input_, &QLineEdit::setText);
         connect(team_endpoint_input_, &QLineEdit::returnPressed, this, [this] { refresh_team_roster(true); });
@@ -482,16 +309,16 @@ private:
         pair->setProperty("primaryAction", true);
         pair->setMinimumHeight(36);
         connect(pair, &QPushButton::clicked, this, [this] { pair_device(); });
-        team_connection_row_->addWidget(pair);
+        team_connection_row->addWidget(pair);
         auto* refresh = new QPushButton("刷新团队", page);
         refresh->setMinimumHeight(36);
         connect(refresh, &QPushButton::clicked, this, [this] { refresh_team_roster(true); });
-        team_connection_row_->addWidget(refresh);
+        team_connection_row->addWidget(refresh);
         auto* issue_code = new QPushButton("生成配对码…", page);
         issue_code->setMinimumHeight(36);
         connect(issue_code, &QPushButton::clicked, this, [this, issue_code] { issue_pairing_code(issue_code); });
-        team_connection_row_->addWidget(issue_code);
-        layout->addLayout(team_connection_row_);
+        team_connection_row->addWidget(issue_code);
+        layout->addLayout(team_connection_row);
 
         auto* add_member = new QPushButton("添加团队成员…", page);
         add_member->setMinimumHeight(36);
@@ -602,7 +429,7 @@ private:
             return endpoint == device_service_url(endpoint_input_->text()) && endpoint == credential_endpoint_
                 && device_token == session_token_input_->text().trimmed().toUtf8();
         };
-        if (dialog.exec() != QDialog::Accepted || !connection_matches()) return;
+        if (WebWindow::exec(dialog) != QDialog::Accepted || !connection_matches()) return;
         if (!owner_token.isEmpty() && (endpoint != owner_credential_endpoint_
             || owner_token != token_input_->text().trimmed().toUtf8())) {
             team_state_->setText("拥有者服务密钥已更改，请重新打开撤销窗口。");
@@ -666,7 +493,7 @@ private:
         };
         if (token.isEmpty()) {
             bool accepted = false;
-            token = QInputDialog::getText(this, "生成配对码", "拥有者服务密钥", QLineEdit::Password,
+            token = WebWindow::text(this, "生成配对码", "拥有者服务密钥", QLineEdit::Password,
                                           {}, &accepted).trimmed().toUtf8();
             if (!accepted) return;
             if (token.isEmpty()) {
@@ -706,7 +533,7 @@ private:
             connect(&close, &QPushButton::clicked, &dialog, &QDialog::accept);
             value.selectAll();
             value.setFocus();
-            dialog.exec();
+            WebWindow::exec(dialog);
         });
     }
 
@@ -789,7 +616,7 @@ private:
             connect(&cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
             connect(&save, &QPushButton::clicked, &dialog, &QDialog::accept);
             team_state_->clear();
-            if (dialog.exec() != QDialog::Accepted || !connection_matches()) return;
+            if (WebWindow::exec(dialog) != QDialog::Accepted || !connection_matches()) return;
 
             const auto agent_id = QUuid::createUuid().toString(QUuid::WithoutBraces);
             QJsonObject body{{"agent_id", agent_id}, {"name", name.text().trimmed()},
@@ -853,7 +680,7 @@ private:
         connect(&submit, &QPushButton::clicked, &dialog, &QDialog::accept);
         connect(&cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
         code.setFocus();
-        if (dialog.exec() != QDialog::Accepted) return;
+        if (WebWindow::exec(dialog) != QDialog::Accepted) return;
 
         const QJsonObject body{
             {"name", name.text().trimmed()}, {"code", code.text().trimmed()},
@@ -890,7 +717,7 @@ private:
             settings.setValue("sessionIndex/deviceId", device_id);
 #if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
             if (!save_paired_device(endpoint, {account_id, device_id, token})) {
-                QMessageBox::information(this, "设备已配对", "系统未能保存设备凭证。关闭应用后需要重新连接。");
+                WebWindow::information(this, "设备已配对", "系统未能保存设备凭证。关闭应用后需要重新连接。");
             }
 #endif
             refresh_team_roster(true);
@@ -1047,7 +874,7 @@ private:
         detail->setObjectName("muted");
         detail->setWordWrap(true);
 
-        connection_row_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        auto* connection_row = new QBoxLayout(QBoxLayout::LeftToRight);
         endpoint_input_ = new QLineEdit(page);
         endpoint_input_->setAccessibleName("协调服务地址");
         endpoint_input_->setPlaceholderText("协调服务地址，例如 http://127.0.0.1:13090");
@@ -1058,10 +885,10 @@ private:
         task_actor_input_ = new QLineEdit(page);
         task_actor_input_->setPlaceholderText("任务操作者 ID（创建者或认领人）");
         auto* refresh = new QPushButton("刷新任务", page);
-        connection_row_->addWidget(endpoint_input_, 3);
-        connection_row_->addWidget(token_input_, 2);
-        connection_row_->addWidget(task_actor_input_, 2);
-        connection_row_->addWidget(refresh);
+        connection_row->addWidget(endpoint_input_, 3);
+        connection_row->addWidget(token_input_, 2);
+        connection_row->addWidget(task_actor_input_, 2);
+        connection_row->addWidget(refresh);
         connect(refresh, &QPushButton::clicked, this, [this] { load_tasks(); });
         connect(endpoint_input_, &QLineEdit::returnPressed, this, [this] { load_tasks(); });
         connect(token_input_, &QLineEdit::returnPressed, this, [this] { load_tasks(); });
@@ -1082,8 +909,8 @@ private:
         layout->addSpacing(8);
         layout->addWidget(heading);
         layout->addWidget(detail);
-        layout->addLayout(connection_row_);
-        task_actions_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        layout->addLayout(connection_row);
+        auto* task_actions = new QBoxLayout(QBoxLayout::LeftToRight);
         auto* assign_task = new QPushButton("派发给设备…", page);
         auto* create_task = new QPushButton("新建任务", page);
         create_task->setProperty("primaryAction", true);
@@ -1091,11 +918,11 @@ private:
         connect(assign_task, &QPushButton::clicked, this, [this] { prepare_assignment(); });
         connect(create_task, &QPushButton::clicked, this, [this] { create_service_task(); });
         connect(claim_task, &QPushButton::clicked, this, [this] { prompt_claim_task(); });
-        task_actions_->addWidget(assign_task);
-        task_actions_->addWidget(create_task);
-        task_actions_->addWidget(claim_task);
-        task_actions_->addStretch();
-        layout->addLayout(task_actions_);
+        task_actions->addWidget(assign_task);
+        task_actions->addWidget(create_task);
+        task_actions->addWidget(claim_task);
+        task_actions->addStretch();
+        layout->addLayout(task_actions);
         layout->addWidget(task_state_);
         layout->addWidget(scroll_area, 1);
         return page;
@@ -1381,7 +1208,7 @@ private:
             memory_refs = QJsonArray::fromStringList(documents);
             dialog.accept();
         });
-        if (dialog.exec() != QDialog::Accepted) return;
+        if (WebWindow::exec(dialog) != QDialog::Accepted) return;
 
         const auto title_text = title->text().trimmed();
         const auto brief_text = brief->toPlainText().trimmed();
@@ -1435,7 +1262,7 @@ private:
         QUrl endpoint;
         if (!valid_task_write_settings(&endpoint)) return;
         bool accepted = false;
-        const auto task_id = QInputDialog::getText(
+        const auto task_id = WebWindow::text(
             this, "认领任务", "任务 ID", QLineEdit::Normal, {}, &accepted).trimmed();
         if (!accepted) return;
         if (task_id.isEmpty()) {
@@ -1625,7 +1452,7 @@ private:
             layout->addRow(cancel, submit);
             connect(cancel, &QPushButton::clicked, &dialog, &QDialog::reject);
             connect(submit, &QPushButton::clicked, &dialog, &QDialog::accept);
-            if (dialog.exec() != QDialog::Accepted || !panel_guard) return;
+            if (WebWindow::exec(dialog) != QDialog::Accepted || !panel_guard) return;
             if (!connection_matches()) {
                 status->setText("协调服务连接已更改，请重新打开任务详情。");
                 return;
@@ -1861,7 +1688,7 @@ private:
         auto* close = new QPushButton("关闭", dialog);
         connect(close, &QPushButton::clicked, dialog, &QDialog::accept);
         dialog_layout->addWidget(close, 0, Qt::AlignRight);
-        dialog->show();
+        WebWindow::open(*dialog);
 
         QUrlQuery query;
         query.addQueryItem("taskId", task_id);
@@ -2056,25 +1883,18 @@ private:
 
         auto* identity_heading = new QLabel("账号与设备同步", page);
         identity_heading->setObjectName("cardTitle");
-        identity_row_ = new QBoxLayout(QBoxLayout::LeftToRight);
+        auto* identity_row = new QBoxLayout(QBoxLayout::LeftToRight);
         session_account_input_ = new QLineEdit(page);
         session_account_input_->setPlaceholderText("账号标识");
         session_device_input_ = new QLineEdit(page);
         session_device_input_->setPlaceholderText("设备标识");
-        identity_row_->addWidget(session_account_input_);
-        identity_row_->addWidget(session_device_input_);
+        identity_row->addWidget(session_account_input_);
+        identity_row->addWidget(session_device_input_);
         session_token_input_ = new QLineEdit(page);
         session_token_input_->setPlaceholderText("此设备的凭证");
         session_token_input_->setEchoMode(QLineEdit::Password);
-        auto* show_token = new QPushButton("显示凭证", page);
-        show_token->setCheckable(true);
-        connect(show_token, &QPushButton::toggled, this, [this, show_token](bool visible) {
-            session_token_input_->setEchoMode(visible ? QLineEdit::Normal : QLineEdit::Password);
-            show_token->setText(visible ? "隐藏凭证" : "显示凭证");
-        });
         auto* credential_row = new QHBoxLayout();
         credential_row->addWidget(session_token_input_, 1);
-        credential_row->addWidget(show_token);
         auto* identity_detail = new QLabel(
             "可在“团队”页配对设备。手动输入的凭证仅本次有效。", page);
         identity_detail->setObjectName("muted");
@@ -2092,7 +1912,7 @@ private:
         layout->addWidget(title);
         layout->addWidget(detail);
         layout->addWidget(identity_heading);
-        layout->addLayout(identity_row_);
+        layout->addLayout(identity_row);
         layout->addLayout(credential_row);
         layout->addWidget(identity_detail);
         layout->addWidget(session_sync_button_, 0, Qt::AlignLeft);
@@ -2123,11 +1943,11 @@ private:
                 set_session_busy(false);
                 session_import_->setText("导入 DSH Mobile 会话索引…");
                 if (count < 0) {
-                    QMessageBox::warning(this, "导入会话索引",
+                    WebWindow::warning(this, "导入会话索引",
                         "无法读取此备份。请选择 DSH Mobile 导出的本地工作区 ZIP 文件。");
                     return;
                 }
-                QMessageBox::information(this, "导入会话索引",
+                WebWindow::information(this, "导入会话索引",
                     count == 0 ? QStringLiteral("此备份未包含可导入的会话。")
                                : QString("已读入 %1 条会话索引。配对后可选择“扫描并同步索引”。").arg(count));
                 load_local_sessions();
@@ -2204,7 +2024,8 @@ private:
     }
 
     void run_automatic_session_sync() {
-        if (QApplication::applicationState() == Qt::ApplicationActive && !QApplication::activeModalWidget()
+        if (QApplication::applicationState() == Qt::ApplicationActive
+            && !QApplication::activeModalWidget() && !WebWindow::has_active_dialog()
             && session_auto_sync_->isChecked()) {
             sync_local_session_indexes(true);
         }
@@ -2236,7 +2057,7 @@ private:
                 set_session_sync_state("请手动同步一次，确认旧版索引所属服务。", false);
                 return std::nullopt;
             }
-            const auto answer = QMessageBox::question(this, "确认旧版索引所属服务",
+            const auto answer = WebWindow::question(this, "确认旧版索引所属服务",
                 QString("旧版本没有记录服务地址。原有会话缓存和待发批次属于 %1 吗？\n"
                         "选择“是”会继续原同步进度。选择“否”会为此地址单独建立索引，保留原数据。")
                     .arg(endpoint.toString()),
@@ -2441,7 +2262,6 @@ private:
     QLabel* team_detail_{};
     QPushButton* open_member_task_button_{};
     QPushButton* revoke_device_button_{};
-    QBoxLayout* team_connection_row_{};
     QUrl credential_endpoint_;
     QUrl owner_credential_endpoint_;
     QString roster_device_id_;
@@ -2454,12 +2274,6 @@ private:
     QLabel* service_status_{};
     CustomerPage* customer_page_{};
     QStackedWidget* pages_{};
-    std::array<QPushButton*, 4> navigation_buttons_{};
-    std::array<QPushButton*, 4> mobile_navigation_buttons_{};
-    QMenu* appearance_menu_{};
-    QAction* classic_appearance_{};
-    QAction* workspace_appearance_{};
-    bool workspace_style_{};
     QLabel* session_state_{};
     SessionList* session_list_{};
     QPushButton* session_refresh_{};
@@ -2472,13 +2286,6 @@ private:
 #ifdef Q_OS_ANDROID
     QPushButton* session_import_{};
 #endif
-    QBoxLayout* root_layout_{};
-    QFrame* navigation_{};
-    QFrame* mobile_header_{};
-    QComboBox* mobile_page_selector_{};
-    QBoxLayout* connection_row_{};
-    QBoxLayout* task_actions_{};
-    QBoxLayout* identity_row_{};
 };
 
 }  // namespace

@@ -5,6 +5,7 @@ Build the signed APK from a checked-out Git revision using PowerShell 7. Set the
 ## Prepare dependencies
 
 - Use the Android ARM64 `libssl_3.so` and `libcrypto_3.so` from the same maintained Qt-compatible OpenSSL build. Pass either the ABI directory itself or its parent. Check the upstream release and build provenance before packaging. OpenSSL 3.5 is a supported LTS branch. The [Qt OpenSSL guide](https://doc.qt.io/qt-6/android-openssl-support.html) documents compilation for Android and the expected library names. [OpenSSL release policy](https://openssl-library.org/policies/releasestrat/)
+- The APK includes the project license and the [Qt](../licenses/Qt/NOTICE.md) and [OpenSSL](../licenses/OpenSSL/NOTICE.md) notices under `assets/licenses/`. If redistributing a build using different library sources, update the corresponding source details before packaging.
 - Use an existing release signing keystore and key alias. Keep the keystore outside the repository. Use the same key for subsequent updates to the release app.
 
 ## Build and verify
