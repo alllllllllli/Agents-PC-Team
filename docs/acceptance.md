@@ -1,6 +1,6 @@
 # Windows and Android acceptance
 
-Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
+Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
 
 ## Check the installation
 
@@ -24,12 +24,19 @@ Use the Windows Release client and Android ARM64 test APK built from the same Gi
 2. On Windows, open the same request on **客服** and choose **派发此需求…**. Select the paired fixed member and its configured runtime. Confirm the task shows the intended worker device.
 3. Wait for the installed worker to execute the task. In the task detail, choose **刷新设备执行状态** and inspect the submitted evidence. To check the return path, ask for a change, verify that the next execution submits updated evidence, and accept the new submission with **通过验收**.
 4. In Windows **客服**, choose **转达验收结果…**. Refresh the Android customer page and verify it shows **已收到结果** with the expected result. Reopen the request on both devices and confirm it has the same task and result.
-5. Repeat on the public HTTPS endpoint to verify pairing, online status, and delivery outside the local test transport. Check that a reconnect resumes with the same device identities.
 
 ## Verify a lead plan across worker devices
 
 1. Pair a second worker device, register its fixed member under the same lead, and [start the coordinator with both members in its runtime map](customer-intake.md#run-the-customer-service-and-lead-agents).
 2. Submit a request that needs the second worker to verify a result produced by the first. If the customer assistant asks for clarification, answer from the Android customer view. Confirm that the owner view shows the tasks, their assigned devices, and the count of accepted items.
 3. Check that the dependent task remains unavailable until the lead accepts the first worker's evidence. Verify that the second worker receives that evidence as input. Confirm that the Android customer gets a reply after both tasks have passed review.
+4. For the recovery check, repeat with a new request. Once the plan is visible, pause the dependent worker before the first task passes review. After the first task passes, restart coordination with the same data directory and resume the dependent worker. Verify that both task IDs and the worker's pairing survive, then confirm that the Android customer receives one final reply.
+5. For cancellation, use a separate request and pause the dependent worker again. After the first task passes review, choose **取消任务计划…** in the owner's customer view and confirm. Resume the dependent worker. Check that the accepted evidence is still available, the pending task cannot be claimed, and Android shows the request as canceled.
 
 The existing [coordination smoke test](connectivity.md#back-up-and-restore-the-coordination-service) checks account isolation, device revocation, and recovery after restoring service data. The [customer workflow record](customer-intake.md#verify-locally) covers the Android emulator and Windows runs. Record the physical-device result separately, including the actual source applications that produced the Android indexes.
+
+## Verify the public HTTPS deployment
+
+1. Start the project tunnel and run the [HTTPS endpoint probe](connectivity.md#check-a-coordination-endpoint) against its public origin. Use that origin on Windows, Android, and the workers.
+2. Connect Android from mobile data or another network outside the server's LAN. Repeat installation and pairing, bidirectional session index synchronization, and the customer and lead-plan workflows on the public origin.
+3. Disconnect and reconnect Android, then refresh the team and customer views. Confirm the existing pairing still works, its heartbeat resumes, and the accepted tasks and customer reply are still visible. Record the public origin and results with the local run recorded separately.
