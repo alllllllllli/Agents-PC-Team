@@ -41,6 +41,75 @@ foreach ($tool in @($signerJar, $zipalign, $aapt)) {
     }
 }
 
+function Assert-Arm64LoadAlignment([System.IO.Compression.ZipArchiveEntry] $Entry) {
+    $pageSize = 16KB
+    $elfHeaderSize = 64
+    $programHeaderSize = 56
+    $reader = [System.IO.BinaryReader]::new($Entry.Open())
+    try {
+        # ELF64, little-endian, current version, shared object, AArch64.
+        if ($Entry.Length -lt $elfHeaderSize -or $reader.ReadUInt32() -ne 0x464C457F -or
+            $reader.ReadByte() -ne 2 -or $reader.ReadByte() -ne 1 -or $reader.ReadByte() -ne 1) {
+            throw "Expected a little-endian ELF64 library at $($Entry.FullName)."
+        }
+        $null = $reader.ReadBytes(9)
+        if ($reader.ReadUInt16() -ne 3 -or $reader.ReadUInt16() -ne 183 -or $reader.ReadUInt32() -ne 1) {
+            throw "Expected an AArch64 ELF shared library at $($Entry.FullName)."
+        }
+        $null = $reader.ReadUInt64() # e_entry
+        $programHeaderOffset = $reader.ReadUInt64()
+        $null = $reader.ReadBytes(12) # e_shoff, e_flags
+        $headerSize = $reader.ReadUInt16()
+        $entrySize = $reader.ReadUInt16()
+        $entryCount = $reader.ReadUInt16()
+        $null = $reader.ReadBytes(6) # Remaining section header metadata
+
+        $tableSize = $entryCount * $programHeaderSize
+        if ($headerSize -ne $elfHeaderSize -or $entrySize -ne $programHeaderSize -or $entryCount -eq 0 -or
+            $programHeaderOffset -lt $elfHeaderSize -or $tableSize -gt $Entry.Length -or
+            $programHeaderOffset -gt ($Entry.Length - $tableSize)) {
+            throw "Invalid ELF program header table in $($Entry.FullName)."
+        }
+
+        # APK entry streams may be compressed and forward only.
+        $remaining = [long]$programHeaderOffset - $elfHeaderSize
+        while ($remaining -gt 0) {
+            $skip = [Math]::Min($remaining, 4096)
+            if ($reader.ReadBytes($skip).Length -ne $skip) {
+                throw "Truncated ELF header in $($Entry.FullName)."
+            }
+            $remaining -= $skip
+        }
+
+        $hasLoadSegment = $false
+        for ($index = 0; $index -lt $entryCount; $index++) {
+            $type = $reader.ReadUInt32()
+            if ($type -ne 1) { # PT_LOAD
+                $trailingSize = $programHeaderSize - 4
+                if ($reader.ReadBytes($trailingSize).Length -ne $trailingSize) {
+                    throw "Truncated ELF program header in $($Entry.FullName)."
+                }
+                continue
+            }
+            $hasLoadSegment = $true
+            $null = $reader.ReadUInt32() # p_flags
+            $fileOffset = $reader.ReadUInt64()
+            $virtualAddress = $reader.ReadUInt64()
+            $null = $reader.ReadBytes(24) # p_paddr, p_filesz, p_memsz
+            $alignment = $reader.ReadUInt64()
+            if ($alignment -lt $pageSize -or ($alignment -band ($alignment - 1)) -ne 0 -or
+                ($fileOffset % $alignment) -ne ($virtualAddress % $alignment)) {
+                throw "ELF LOAD segment $index in $($Entry.FullName) is not 16 KiB aligned."
+            }
+        }
+        if (-not $hasLoadSegment) {
+            throw "No ELF LOAD segments found in $($Entry.FullName)."
+        }
+    } finally {
+        $reader.Dispose()
+    }
+}
+
 function Assert-ReleaseApk([string] $Path, [switch] $Signed) {
     $app = & $aapt dump badging $Path
     if ($LASTEXITCODE -ne 0) { throw 'Could not read the Android APK manifest.' }
@@ -73,6 +142,11 @@ function Assert-ReleaseApk([string] $Path, [switch] $Signed) {
             $entry = $archive.GetEntry("lib/arm64-v8a/$library")
             if (-not $entry -or -not $entry.Length) {
                 throw "Android APK is missing the ARM64 library $library."
+            }
+        }
+        foreach ($entry in $archive.Entries) {
+            if ($entry.FullName -cmatch '^lib/arm64-v8a/[^/]+\.so$') {
+                Assert-Arm64LoadAlignment -Entry $entry
             }
         }
     } finally {

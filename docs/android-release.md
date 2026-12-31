@@ -19,7 +19,7 @@ Build the signed APK from a checked-out Git revision using PowerShell 7. Set the
 
 Android's signer prompts for the password. For unattended builds, supply `AGENTS_PC_TEAM_ANDROID_STORE_PASSWORD` and, when the key uses a separate password, `AGENTS_PC_TEAM_ANDROID_KEY_PASSWORD` through the process environment. The script exposes these variables only to the signing step and passes their names on the command line. [Android apksigner](https://developer.android.com/tools/apksigner)
 
-The script builds with one worker, aligns the APK before signing, verifies the manifest, Qt libraries, ZIP alignment, and signature, and prints the final path and SHA-256 hash. The signed APK is saved under `build/android-packages/`. The release app ID is `team.agentspc.client`, so an existing Debug build can stay installed. The release app has its own pairing and local session index.
+The script builds with one worker, aligns the APK before signing, and verifies the manifest, required Qt libraries, 16 KiB alignment of the ARM64 ELF load segments, APK ZIP alignment, and the signature. It saves the signed APK under `build/android-packages/` and prints its path and SHA-256 hash. The release app ID is `team.agentspc.client`, so an existing Debug build can stay installed. The release app has its own pairing and local session index. [Android page-size guidance](https://developer.android.com/guide/practices/page-sizes)
 
 For a read-only artifact check, use the same SDK and JDK paths:
 
