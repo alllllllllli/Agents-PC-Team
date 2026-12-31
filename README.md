@@ -53,6 +53,18 @@ docs/
 
 The native Qt client pairs devices, updates presence, and shows the live team roster and task board. The Windows client discovers session indexes from OpenCode, Codex, DeepSeek Harness, and WorkBuddy. Its durable local cache tracks uploads and downloads account-scoped changes. The coordination service supports assignment, worker execution, and evidence review. Both Codex and OpenCode have completed the worker workflow against the local coordination service using their installed CLIs. See the [roadmap](docs/roadmap.md) for the remaining Windows and Android acceptance work.
 
+## License and acknowledgments
+
+Agents-PC Team is available under the [MIT License](LICENSE). Imported coordination code retains the [original MIT license and copyright notice](services/coordination/LICENSE).
+
+- [dsh-team-mesh](https://github.com/alllllllllli/dsh-team-mesh) and the dsh-team contributors provided the original coordination code imported at `7bda7160`, including task dispatch, leases, handoff, and evidence review.
+- [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) and its [Sakura FRP fork branch](https://github.com/alllllllllli/dsh-Go/tree/codex/sakura-frp-relay) informed the client, device pairing, and relay design.
+- [dsh-html-panel](https://github.com/alllllllllli/dsh-html-panel), [dsh-hive-lite](https://github.com/alllllllllli/dsh-hive-lite), and [Living-Dream-DSH](https://github.com/alllllllllli/Living-Dream-DSH) informed the lead console, polling workers, and remote-access setup, respectively.
+- [Emil Kowalski's UI skills](https://github.com/emilkowalski/skills) informed the workspace appearance and interaction design.
+- The native client uses [Qt](https://www.qt.io/). The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.
+
+See the [source inventory](docs/source-inventory.md) for upstream revisions and how each reference was used.
+
 ## Design principles
 
 1. The lead agent owns planning, delegation, coordination, and acceptance.
