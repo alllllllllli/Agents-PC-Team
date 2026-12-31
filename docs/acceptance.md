@@ -2,6 +2,15 @@
 
 Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
 
+## Matched packages for checkpoint `2935da5`
+
+| Package | SHA-256 |
+| --- | --- |
+| Windows x64 Release ZIP | `6cef54073c1b738803652a0f3fe2bb87d623bc7bbf7cd83f8057a476b27ac987` |
+| Android ARM64 internal acceptance APK | `a8f4682335f7ea60cfac0e0382ab3731b899937519c0c96ff8c7899fbe85f4fe` |
+
+The extracted Windows ZIP opened the native window. The Android APK passed the independent manifest, v3 signature, Qt TLS and SQLite dependency, and 16 KiB ZIP and ELF alignment checks. It includes Qt-compatible OpenSSL 3.5.10 and uses a disposable internal signing certificate. Android installation and the physical-device workflows below are pending.
+
 ## Prepare a private-network test endpoint
 
 You can run the physical-device checks on a private network before the Sakura tunnel is available.
