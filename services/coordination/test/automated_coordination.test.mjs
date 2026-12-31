@@ -212,6 +212,167 @@ test('coordinator clarifies, dispatches, reviews, and replies against current se
     { ...assigned, status: 'completed' });
 });
 
+test('multi-device plans are atomic, resume after restart, and require accepted evidence from every task', async (t) => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-plan-test-'));
+  const token = 'automated-workflow-plan-test-token-do-not-deploy';
+  const env = { AGENTS_PC_TEAM_DATA_DIR: directory, AGENTS_PC_TEAM_BOARD_TOKEN: token };
+  const start = () => startAgentsPcTeamService(env, { port: 0, audit: false, sweep: false });
+  let service = await start();
+  t.after(async () => {
+    await service?.close();
+    await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  let endpoint = `http://127.0.0.1:${service.port}`;
+  let owner = coordinationApi(endpoint, token, 'x-team-token');
+  async function pair(name, platform) {
+    const { code } = await owner('/devices/pair-code', {});
+    const response = await fetch(`${endpoint}/devices/pair`, {
+      method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code, name, platform }),
+    });
+    assert.equal(response.status, 200);
+    const device = await response.json();
+    return { ...device, api: deviceApi(endpoint, device.token) };
+  }
+  const source = await pair('Source worker', 'windows');
+  const downstream = await pair('Dependent worker', 'windows');
+  const customer = await pair('Customer', 'android');
+  await owner('/team/agents/upsert', { agent_id: 'lead', name: 'Lead', role: 'lead' });
+  for (const [agentId, device] of [['source', source], ['downstream', downstream]]) {
+    await owner('/team/agents/upsert', { agent_id: agentId, name: agentId, role: 'member',
+      parent_agent_id: 'lead', device_id: device.device_id });
+    await device.api('/devices/heartbeat', { agent_id: agentId, status: 'idle' });
+  }
+  const requestId = 'planned-calculation';
+  const message = 'Use one device to calculate 6 × 7 and a second device to verify the result and add 1.';
+  await customer.api('/customer/requests', { request_id: requestId, message });
+  const planRoute = '/team/requests/plan';
+  const ownerDetail = `/team/requests/detail?request_id=${requestId}`;
+  const customerDetail = `/customer/requests/detail?request_id=${requestId}`;
+  const tasks = [
+    { id: 'source', agent_id: 'source', expected_device_id: source.device_id, runtime: 'codex',
+      title: 'Calculate product', brief: 'Calculate 6 × 7.', acceptance: 'Return the product.', depends_on: [] },
+    { id: 'verify', agent_id: 'downstream', expected_device_id: downstream.device_id, runtime: 'opencode',
+      title: 'Verify and increment', brief: 'Verify the source result and add one.',
+      acceptance: 'Return the checked and incremented result.', depends_on: ['source'] },
+  ];
+  const payload = { customer_request_id: requestId, expected_clarification_id: null, tasks };
+  await assert.rejects(customer.api(planRoute, payload), { status: 401 });
+  await assert.rejects(owner(planRoute, { ...payload, tasks: [tasks[0], { ...tasks[1], depends_on: ['verify'] }] }),
+    { status: 400 });
+  // The first work item would be valid alone. A stale second assignment rolls back the whole plan.
+  await assert.rejects(owner(planRoute, { ...payload, tasks: [tasks[0], { ...tasks[1], expected_device_id: customer.device_id }] }),
+    { status: 409 });
+  assert.deepEqual(service.board.readAllTasks(), []);
+  assert.equal((await owner(ownerDetail)).request.status, 'received');
+
+  const run = (decide) => advanceRequest({ request: owner, decide, requestId,
+    memberRuntimes: new Map([['source', 'codex'], ['downstream', 'opencode']]) });
+  const planned = await run(async (_, context) => {
+    if (!context.members) return { decision: 'ready' };
+    assert.deepEqual(context.members.map((member) => member.device_id).sort(), [source.device_id, downstream.device_id].sort());
+    return { decision: 'plan', tasks };
+  });
+  assert.equal(planned.status, 'in_progress');
+  assert.equal(planned.task_ids.length, 2);
+  const [sourceId, downstreamId] = planned.task_ids;
+  assert.equal(planned.task_id, sourceId);
+  assert.deepEqual((await owner(planRoute, payload)).request.task_ids, planned.task_ids);
+  assert.deepEqual((await owner(ownerDetail)).request.task_progress, { total: 2, accepted: 0 });
+  await assert.rejects(owner(planRoute, { ...payload, tasks: [tasks[0], { ...tasks[1], title: 'Changed' }] }),
+    { status: 409 });
+  assert.equal(service.board.readAllTasks().length, 2);
+  assert.deepEqual((await downstream.api('/worker/tasks')).assignments, []);
+  await assert.rejects(downstream.api('/worker/tasks/claim', { task_id: downstreamId }), { status: 409 });
+  await assert.rejects(source.api('/worker/tasks/claim', { task_id: downstreamId }), { status: 401 });
+
+  const evidence = 'The product is 42.';
+  await runAssignedTask({ request: source.api, runtime: 'codex', execute: async (input) => {
+    assert.equal(input.assignment.task_id, sourceId);
+    assert.equal(input.dependencyEvidence, undefined);
+    return { outcome: 'pass', evidence };
+  } });
+  assert.deepEqual((await downstream.api('/worker/tasks')).assignments, []);
+  const accept = { decision: 'accept', note: 'Verified the evidence.' };
+  assert.deepEqual(await run(async (_, context) => {
+    assert.equal(context.evidence.content, evidence);
+    return accept;
+  }), planned);
+  assert.deepEqual((await owner(ownerDetail)).request.task_progress, { total: 2, accepted: 1 });
+  await assert.rejects(owner('/team/requests/relay', { request_id: requestId, message: 'Premature reply' }), { status: 409 });
+  const publicRequest = (await customer.api(customerDetail)).request;
+  assert.equal(publicRequest.result, null);
+  assert.equal(publicRequest.task_ids, undefined);
+  assert.equal(publicRequest.task_progress, undefined);
+
+  await service.close();
+  service = null;
+  service = await start();
+  endpoint = `http://127.0.0.1:${service.port}`;
+  owner = coordinationApi(endpoint, token, 'x-team-token');
+  downstream.api = deviceApi(endpoint, downstream.token);
+  customer.api = deviceApi(endpoint, customer.token);
+  const downstreamEvidence = 'The product is correct. The incremented value is 43.';
+  await runAssignedTask({ request: downstream.api, runtime: 'opencode', execute: async (input) => {
+    assert.equal(input.assignment.task_id, downstreamId);
+    assert.deepEqual(input.dependencyEvidence,
+      [{ task_id: sourceId, title: tasks[0].title, content: evidence, truncated: false }]);
+    return { outcome: 'pass', evidence: downstreamEvidence };
+  } });
+  assert.deepEqual((await owner('/team/requests/queue')).requests.map(({ request_id }) => request_id), [requestId]);
+  const reply = 'The incremented result is 43.';
+  const result = await run(async (_, context) => {
+    if (context.evidence) {
+      assert.equal(context.evidence.content, downstreamEvidence);
+      assert.equal(context.accepted_prerequisites[0].evidence.content, evidence);
+      return accept;
+    }
+    assert.deepEqual(context.tasks.map((task) => task.evidence.content), [evidence, downstreamEvidence]);
+    return { reply };
+  });
+  assert.deepEqual(result, { ...planned, status: 'completed' });
+  assert.deepEqual((await owner(ownerDetail)).request.task_progress, { total: 2, accepted: 2 });
+  assert.equal((await customer.api(customerDetail)).request.result, reply);
+  assert.deepEqual(await run(() => assert.fail('A completed plan must not run again')), result);
+  assert.deepEqual((await owner('/team/requests/queue')).requests, []);
+
+  const canceledRequestId = 'canceled-plan';
+  await customer.api('/customer/requests', { request_id: canceledRequestId, message });
+  const { request: canceledPlan } = await owner(planRoute, { ...payload, customer_request_id: canceledRequestId,
+    tasks: [tasks[0], tasks[1], { ...tasks[0], id: 'extra' }, { ...tasks[1], id: 'final' }] });
+  const [readyId, activeId, pendingId, cancelId] = canceledPlan.task_ids;
+  source.api = deviceApi(endpoint, source.token);
+  const ready = await source.api('/worker/tasks/claim', { task_id: readyId });
+  const submitted = await source.api('/worker/tasks/submit', {
+    task_id: readyId, attempt: ready.attempt, outcome: 'pass', evidence,
+  });
+  await owner('/team/tasks/review', {
+    task_id: readyId, decision: 'accept', evidence_id: submitted.assignment.evidence_id,
+  });
+  const active = await downstream.api('/worker/tasks/claim', { task_id: activeId });
+  const { assignment: child } = await downstream.api('/worker/subagents/create', {
+    parent_task_id: activeId, parent_attempt: active.attempt,
+    request_id: 'plan-cancellation-child', name: 'Child', title: 'Inspect source evidence', runtime: 'opencode',
+  });
+  const cancel = { taskId: cancelId, actor: 'lead', reason: 'The customer withdrew this request' };
+  await assert.rejects(owner('/task/cancel', { ...cancel,
+    expectedRevision: service.board.getTask(cancelId).version + 1 }), { status: 409 });
+  assert.equal(service.board.getTask(activeId).lifecycle, 'working');
+  await owner('/task/cancel', cancel);
+  await owner('/task/cancel', cancel);
+  assert.deepEqual([readyId, activeId, pendingId, cancelId, child.task_id]
+    .map((id) => service.board.getTask(id).lifecycle), ['done', 'canceled', 'canceled', 'canceled', 'canceled']);
+  assert.deepEqual((await source.api('/worker/tasks')).assignments, []);
+  await assert.rejects(source.api('/worker/tasks/claim', { task_id: pendingId }), { status: 409 });
+  await assert.rejects(downstream.api('/worker/tasks/heartbeat', { task_id: activeId, attempt: active.attempt }),
+    { status: 409 });
+  await assert.rejects(downstream.api('/worker/tasks/submit', { task_id: activeId, attempt: active.attempt,
+    outcome: 'pass', evidence: downstreamEvidence }), { status: 409 });
+  assert.equal((await customer.api(`/customer/requests/detail?request_id=${canceledRequestId}`)).request.status, 'canceled');
+  assert.deepEqual((await owner('/team/requests/queue')).requests, []);
+  await assert.rejects(owner('/team/requests/relay', { request_id: canceledRequestId, message: 'Canceled plan' }),
+    { status: 409 });
+});
+
 test('coordination cycle paginates, backs off transient failures, and resumes changed requests', async () => {
   const first = { request_id: 'first', clarification_id: null };
   const second = { request_id: 'second', clarification_id: null };

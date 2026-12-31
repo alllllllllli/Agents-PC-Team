@@ -7,6 +7,7 @@ import { blobRef } from './refs.js';
 const leaseMs = 90_000;
 const MAX_EVIDENCE_BYTES = 80_000;
 const MAX_SUBAGENTS_PER_ATTEMPT = 4;
+const MAX_DEPENDENCY_EVIDENCE_CHARS = 4000;
 
 function identifier(value, field) {
   return assertNonEmptyString(value, field, 128);
@@ -49,6 +50,11 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       uri TEXT NOT NULL,
       PRIMARY KEY (task_id, uri)
     );
+    CREATE TABLE IF NOT EXISTS product_task_evidence_input (
+      task_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
+      dependency_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
+      PRIMARY KEY (task_id, dependency_id)
+    );
   `);
   const assignmentById = db.prepare('SELECT * FROM product_task_assignment WHERE task_id = ?');
   const insertAssignment = db.prepare(`
@@ -83,6 +89,8 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
   const memoryForTask = db.prepare('SELECT uri FROM product_task_memory WHERE task_id = ?');
   const grantMemory = db.prepare('INSERT INTO product_task_memory (task_id, uri) VALUES (?, ?)');
   const clearMemory = db.prepare('DELETE FROM product_task_memory WHERE task_id = ?');
+  const grantEvidence = db.prepare('INSERT INTO product_task_evidence_input (task_id, dependency_id) VALUES (?, ?)');
+  const evidenceInputs = db.prepare('SELECT dependency_id FROM product_task_evidence_input WHERE task_id = ?');
 
   function memoryRefs(taskId) {
     return memoryForTask.all(taskId).map(({ uri }) => uri).sort();
@@ -232,7 +240,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     });
   }
 
-  function assign(body, customerRequestId = null) {
+  function assign(body, customerRequestId = null, { plan = false } = {}) {
     const requestId = identifier(body.request_id, 'request_id');
     const agentId = identifier(body.agent_id, 'agent_id');
     const title = assertNonEmptyString(body.title, 'title', 200);
@@ -246,13 +254,14 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     }
     const roster = teamRoster({ accountId: directory.accountId });
     const lead = roster.agents.find((agent) => agent.role === 'lead');
-    const target = roster.agents.find((agent) => agent.agent_id === agentId && agent.role !== 'lead');
+    const target = roster.agents.find((agent) => agent.agent_id === agentId
+      && (plan ? agent.role === 'member' : agent.role !== 'lead'));
     if (!lead || !target?.device_id || !roster.devices.some((device) => device.device_id === target.device_id)) {
       throw new TeamError('INVALID_FIELD', 'A lead and a member on a paired device are required');
     }
-    const taskRequestId = customerRequestId === null
-      ? `product:${requestId}`
-      : `product-customer:${JSON.stringify([customerRequestId, requestId])}`;
+    const taskRequestId = plan ? `product-customer-plan:${JSON.stringify([customerRequestId, requestId])}`
+      : customerRequestId === null ? `product:${requestId}`
+        : `product-customer:${JSON.stringify([customerRequestId, requestId])}`;
     return board.tx(() => {
       const { task, deduped } = board.createTask({
         title, brief, acceptance,
@@ -271,14 +280,35 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       }
       if (deduped) conflict('This request ID is already used by another task');
       if (Object.hasOwn(body, 'expected_device_id')
-          && (target.device_id !== body.expected_device_id || target.status !== 'idle')) {
+          && (target.device_id !== body.expected_device_id || target.status !== 'idle'
+            || (plan && !roster.devices.some((device) => device.device_id === target.device_id && device.presence === 'online')))) {
         conflict('The scheduled member is no longer available on the expected device');
       }
       insertAssignment.run(task.task_id, target.device_id, agentId, runtime);
       for (const uri of refs) grantMemory.run(task.task_id, uri);
+      if (plan) {
+        for (const dependencyId of task.blockedBy) grantEvidence.run(task.task_id, dependencyId);
+      }
       board.appendEvent('product.task.assigned', task.task_id, lead.agent_id, { agent_id: agentId, device_id: target.device_id });
       return { assignment: view(readAssignment(task.task_id)) };
     });
+  }
+
+  function dependencyEvidence(task) {
+    return evidenceInputs.all(task.task_id)
+      .filter(({ dependency_id }) => task.blockedBy.includes(dependency_id))
+      .map(({ dependency_id }) => {
+        const { assignment, evidence } = details(dependency_id);
+        if (assignment.state !== 'accepted' || !evidence?.content) {
+          conflict('A planned dependency is missing accepted evidence');
+        }
+        return {
+          task_id: dependency_id,
+          title: assignment.task.title,
+          content: evidence.content.slice(0, MAX_DEPENDENCY_EVIDENCE_CHARS),
+          truncated: evidence.content.length > MAX_DEPENDENCY_EVIDENCE_CHARS,
+        };
+      });
   }
 
   function claim(identity, body) {
@@ -290,12 +320,16 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       if (!taskReady(board.readAllTasks(), task)) {
         throw new TeamError('BLOCKED_BY_DEPS', 'This assignment has unfinished task dependencies');
       }
+      const dependencies = dependencyEvidence(task);
       if (row.state === 'running') closeChildren(row, 'Parent execution was reclaimed');
       const attempt = randomUUID();
       board.claimTask(row.task_id, row.agent_id, { leaseMs, identity: null, expectedRevision: task.version });
       db.prepare(`UPDATE product_task_assignment SET state = 'running', attempt = ?, evidence_id = NULL
         WHERE task_id = ?`).run(attempt, row.task_id);
-      return { assignment: view(readAssignment(row.task_id)), attempt, lease_ms: leaseMs };
+      return {
+        assignment: view(readAssignment(row.task_id)), attempt, lease_ms: leaseMs,
+        ...(dependencies.length ? { dependency_evidence: dependencies } : {}),
+      };
     });
   }
 
@@ -521,5 +555,6 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     'POST /worker/subagents/review': { auth: 'device', handle: ({ identity, body }) => reviewSubagent(identity, body) },
     'POST /worker/subagents/cancel': { auth: 'device', handle: ({ identity, body }) => cancelSubagent(identity, body) },
   };
-  return { assign, routes, teamRoster, subagentsForRoster };
+  return { assign, routes, teamRoster, subagentsForRoster,
+    closeTaskChildren: (taskId, reason) => closeChildren(readAssignment(taskId), reason) };
 }

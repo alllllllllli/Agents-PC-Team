@@ -21,7 +21,9 @@ test('customer requests survive restart and show only the explicitly relayed acc
     board = new Board(path.join(dataDirectory, 'board.sqlite'));
     directory = new TeamRegistry(path.join(dataDirectory, 'registry.sqlite'), { accountId });
     const workflow = createProductTaskWorkflow({ board, directory });
-    routes = { ...workflow.routes, ...createCustomerIntakeRoutes({ board, directory, assignTask: workflow.assign }) };
+    const intake = createCustomerIntakeRoutes({ board, directory, assignTask: workflow.assign,
+      closeTaskChildren: workflow.closeTaskChildren });
+    routes = { ...workflow.routes, ...intake.routes };
   }
 
   function close() {

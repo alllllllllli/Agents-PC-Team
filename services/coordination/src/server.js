@@ -361,6 +361,7 @@ function createAuditLogger({ dir, logger }) {
  * 处理函数只做参数搬运，判定一律落在 Board 上（Board 内部再落 domain）。
  */
 function makeRoutes(board, cfg = {}) {
+  const cancelTask = cfg.cancelTask ?? board.cancelTask.bind(board);
   /** 进程内 sweep 的自证状态。挂到 /health 上，让「定时器到底跑没跑」可被外部观测。 */
   const sweepState = {
     enabled: false,
@@ -602,7 +603,7 @@ function makeRoutes(board, cfg = {}) {
     },
 
     'POST /task/cancel': (_ctx, _p, body) => {
-      const res = board.cancelTask(body.taskId, body.actor ?? 'unknown', body.reason ?? '', {
+      const res = cancelTask(body.taskId, body.actor ?? 'unknown', body.reason ?? '', {
         expectedRevision: body.expectedRevision,
       });
       return { ok: true, ...res };
@@ -855,6 +856,7 @@ export async function startBoardService(opts = {}) {
   const log = opts.logger ?? console;
   let teamRegistry = null;
   let taskWorkflow = null;
+  let customerIntake = null;
   let productRoutes = {};
   let sessionIndexStore;
   const configuredDeviceAuthenticator = opts.sessionIndexAuthenticator;
@@ -868,9 +870,11 @@ export async function startBoardService(opts = {}) {
       });
       const context = { board, directory: teamRegistry, readMemory: opts.readMemory };
       taskWorkflow = createProductTaskWorkflow(context);
+      customerIntake = createCustomerIntakeRoutes({ ...context, assignTask: taskWorkflow.assign,
+        closeTaskChildren: taskWorkflow.closeTaskChildren });
       productRoutes = {
         ...taskWorkflow.routes,
-        ...createCustomerIntakeRoutes({ ...context, assignTask: taskWorkflow.assign }),
+        ...customerIntake.routes,
       };
     }
     sessionIndexStore = opts.sessionIndexStore ?? (
@@ -940,6 +944,7 @@ export async function startBoardService(opts = {}) {
   // 监听信息先占位，listen() 成功后填真值；/health 读的是这个可变对象。
   const listenState = { host: null, port: null, configured_host: host, exposed: null, hint: null };
   const { routes, sweepState, gcState, sweepBoard } = makeRoutes(board, {
+    cancelTask: customerIntake?.cancelTask,
     listen: listenState,
     gc: gcCfg,
     audit: auditLogger,

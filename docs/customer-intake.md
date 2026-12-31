@@ -88,9 +88,20 @@ $env:AGENTS_PC_TEAM_CODEX_PROVIDER = '{"model":"provider-model","base_url":"http
 
 When a provider requires an additional header, add a `header_env` mapping such as `{"X-Provider-Scope":"TEAM_PROVIDER_SCOPE"}` and set the named variable in the coordinator process.
 
-The coordinator gives the customer request and its clarification history to the configured model. If a question is needed, the customer can answer on any paired device. Run the command again after that answer. For a ready request, the lead prepares a task and dispatches it to an online, idle member from the configured map. `awaiting_member` means no such member is available. `deferred` means the lead could not assign the request to the available runtimes.
+The coordinator gives the customer request and its clarification history to the configured model. If a question is needed, the customer can answer on any paired device. Run the command again after that answer. For a ready request, the lead can dispatch a task to an online, idle member from the configured map. `awaiting_member` means no such member is available. `deferred` means the lead could not assign the request to the available runtimes.
 
-Run the command after a worker has submitted evidence to have the lead review it. The coordinator can return it once with a reason. Later returns or review of large evidence remain available in Qt. Acceptance enables customer service to draft and publish the reply from the accepted evidence. A rerun after an interrupted reply resumes from the accepted result. A completed request is skipped. The manual operations above can be used at any point.
+To let the lead split larger requests across devices, start a worker for each fixed member and add the member IDs and runtimes to the coordinator's map. For example, use two independently paired team devices for this configuration.
+
+```powershell
+$env:AGENTS_PC_TEAM_MEMBER_RUNTIMES = '{"desktop-member":"codex","laptop-member":"opencode"}'
+node services/worker-control/coordinate.mjs $requestId
+```
+
+When at least two mapped members are idle on different devices, the lead can create a plan of two to four tasks. A plan can run tasks in parallel or have a task wait for earlier tasks to pass lead review. Each downstream worker receives a bounded excerpt of the accepted evidence for its prerequisites. The service stores the plan in one transaction and keeps task IDs, dependency order, and review progress across restarts. In the owner's Qt customer view, the request shows how many tasks have been accepted, and **查看任务** opens the details of each item. The customer sees the request status and the published reply.
+
+Canceling a plan task with the owner's `POST /task/cancel` also cancels the plan's unfinished tasks and their active subagents. Accepted evidence remains available to the owner. The customer request moves to `canceled` and leaves the coordination queue.
+
+Run the command after a worker has submitted evidence to have the lead review it. The coordinator can return it once with a reason. Later returns or review of large evidence remain available in Qt. When the lead accepts every assigned task, customer service can draft and publish the reply from the accepted evidence. A rerun after an interrupted reply resumes from the accepted results. A completed request is skipped. The manual operations above can be used at any point.
 
 For continuous coordination, start the same command with `--watch` on the team host. It processes new requests, answered clarifications, and submitted or accepted evidence while the process is running. The service persists these stages, so a restarted coordinator can pick them up again. If the queue is temporarily unavailable, the running coordinator reports `queue_unavailable` and retries after 60 seconds. A request waiting for an answer stays out of the queue. When a decision requires owner attention, the running process leaves that request on its current state until the state changes. Use Ctrl+C to stop the coordinator.
 
@@ -100,7 +111,7 @@ node services/worker-control/coordinate.mjs --watch
 
 ## Verify locally
 
-From `services/coordination`, run `node --test test/customer_intake.test.mjs test/product_task_workflow.test.mjs test/automated_coordination.test.mjs`. The tests use temporary SQLite storage and paired device identities. A test decision runtime exercises the live coordination routes, stale-state checks, evidence review, and recovery before reply publication.
+From `services/coordination`, run `node --test --test-concurrency=1 test/customer_intake.test.mjs test/product_task_workflow.test.mjs test/automated_coordination.test.mjs`. The tests use temporary SQLite storage and paired device identities. A test decision runtime exercises the live coordination routes, stale-state checks, evidence review, and recovery before reply publication. The multi-device case uses two paired worker identities on one host, restarts the service after accepting the first task, and checks that the second worker receives its prerequisite evidence before the customer gets `43`.
 
 A Windows integration run with OpenCode 2.6.7 and the local service verified the CLI flow with separate paired customer and worker identities. The coordinator asked for the missing second factor, assigned a task after the customer answered, reviewed the worker's evidence, and sent the customer the result `42`. Rerunning the command kept the completed request and reply.
 

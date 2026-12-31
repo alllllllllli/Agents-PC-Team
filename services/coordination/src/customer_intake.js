@@ -1,9 +1,45 @@
-import { assertNonEmptyString, TeamError } from './domain.js';
+import { assertNonEmptyString, TeamError, TERMINAL } from './domain.js';
+import { normalizeMemoryRefs } from './openviking_memory.js';
 
 const PAGE_SIZE = 30;
 const MAX_CLARIFICATIONS = 8;
+const MAX_PLAN_TASKS = 4;
 
-export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
+function readPlan(tasks) {
+  if (!Array.isArray(tasks) || tasks.length < 2 || tasks.length > MAX_PLAN_TASKS) {
+    throw new TeamError('INVALID_FIELD', 'A request plan must contain two to four tasks');
+  }
+  const ids = new Set();
+  const devices = new Set();
+  const result = tasks.map((task) => {
+    const id = assertNonEmptyString(task?.id, 'id', 64);
+    const deviceId = assertNonEmptyString(task.expected_device_id, 'expected_device_id', 128);
+    const dependencies = task.depends_on ?? [];
+    if (ids.has(id) || !Array.isArray(dependencies) || new Set(dependencies).size !== dependencies.length
+        || dependencies.some((dependency) => !ids.has(dependency))) {
+      throw new TeamError('INVALID_FIELD', 'Plan task IDs must be unique and dependencies must refer to earlier tasks');
+    }
+    ids.add(id);
+    devices.add(deviceId);
+    return {
+      id,
+      depends_on: dependencies,
+      expected_device_id: deviceId,
+      agent_id: assertNonEmptyString(task.agent_id, 'agent_id', 128),
+      runtime: task.runtime ?? 'manual',
+      title: assertNonEmptyString(task.title, 'title', 200),
+      brief: assertNonEmptyString(task.brief, 'brief', 4000),
+      acceptance: assertNonEmptyString(task.acceptance, 'acceptance', 4000),
+      memory_refs: normalizeMemoryRefs(task.memory_refs),
+    };
+  });
+  if (devices.size < 2) {
+    throw new TeamError('INVALID_FIELD', 'A request plan must use at least two devices');
+  }
+  return result;
+}
+
+export function createCustomerIntakeRoutes({ board, directory, assignTask, closeTaskChildren }) {
   const { accountId } = directory;
   const db = board.db;
   db.exec(`
@@ -33,6 +69,16 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       UNIQUE (request_sequence, position),
       CHECK ((answer IS NULL) = (answered_at IS NULL))
     );
+    CREATE TABLE IF NOT EXISTS product_customer_plan (
+      request_sequence INTEGER PRIMARY KEY REFERENCES product_customer_request(sequence),
+      payload TEXT NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS product_customer_plan_task (
+      request_sequence INTEGER NOT NULL REFERENCES product_customer_plan(request_sequence),
+      position INTEGER NOT NULL,
+      task_id TEXT NOT NULL UNIQUE REFERENCES product_task_assignment(task_id),
+      PRIMARY KEY (request_sequence, position)
+    );
   `);
   const requestProjection = `
     SELECT r.sequence, r.request_id, r.message, r.created_at, r.task_id, r.reply, r.relayed_at,
@@ -55,7 +101,18 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
     WHERE r.account_id = ? AND r.sequence > ? AND r.reply IS NULL AND (
       (r.task_id IS NULL AND NOT EXISTS (SELECT 1 FROM product_customer_clarification
         WHERE request_sequence = r.sequence AND answer IS NULL))
-      OR (a.state IN ('review', 'accepted') AND t.lifecycle <> 'canceled')
+      OR (
+        NOT EXISTS (SELECT 1 FROM product_customer_plan WHERE request_sequence = r.sequence)
+        AND a.state IN ('review', 'accepted') AND t.lifecycle <> 'canceled'
+      )
+      OR EXISTS (
+        SELECT 1 FROM product_customer_plan_task p
+        JOIN product_task_assignment pa ON pa.task_id = p.task_id JOIN task pt ON pt.task_id = p.task_id
+        WHERE p.request_sequence = r.sequence
+        GROUP BY p.request_sequence
+        HAVING sum(pt.lifecycle = 'canceled') = 0
+          AND (sum(pa.state = 'review') > 0 OR sum(pa.state = 'accepted' AND pt.lifecycle = 'done') = count(*))
+      )
     )
     ORDER BY r.sequence LIMIT ?
   `);
@@ -70,7 +127,21 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
     UPDATE product_customer_request SET reply = ?, relayed_at = ? WHERE account_id = ? AND request_id = ?
   `);
   const currentTask = db.prepare('SELECT task_id FROM product_task_assignment WHERE task_id = ?');
-  const linkedRequest = db.prepare('SELECT 1 FROM product_customer_request WHERE task_id = ?');
+  const linkedRequest = db.prepare(`
+    SELECT 1 FROM product_customer_request WHERE task_id = ?
+    UNION ALL SELECT 1 FROM product_customer_plan_task WHERE task_id = ?
+  `);
+  const readPlanPayload = db.prepare('SELECT payload FROM product_customer_plan WHERE request_sequence = ?');
+  const insertPlan = db.prepare('INSERT INTO product_customer_plan (request_sequence, payload) VALUES (?, ?)');
+  const insertPlanTask = db.prepare(`
+    INSERT INTO product_customer_plan_task (request_sequence, position, task_id) VALUES (?, ?, ?)
+  `);
+  const planForTask = db.prepare('SELECT request_sequence FROM product_customer_plan_task WHERE task_id = ?');
+  const readPlanTasks = db.prepare(`
+    SELECT a.task_id, a.state, a.evidence_id, t.lifecycle, t.version
+    FROM product_customer_plan_task p JOIN product_task_assignment a ON a.task_id = p.task_id
+    JOIN task t ON t.task_id = p.task_id WHERE p.request_sequence = ? ORDER BY p.position
+  `);
   const readClarifications = db.prepare(`
     SELECT clarification_id, question, asked_at, answer, answered_at
     FROM product_customer_clarification WHERE request_sequence = ? ORDER BY position
@@ -103,12 +174,38 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   }
 
   function ownerView(row) {
+    const tasks = readPlanTasks.all(row.sequence);
+    const aggregate = aggregatePlan(row, tasks);
     return {
-      ...customerView(row),
+      ...customerView(aggregate),
       task_id: row.task_id,
-      task_state: row.task_state,
-      task_lifecycle: row.task_lifecycle,
+      task_state: aggregate.task_state,
+      task_lifecycle: aggregate.task_lifecycle,
+      ...(tasks.length ? {
+        task_ids: tasks.map(({ task_id }) => task_id),
+        task_progress: { total: tasks.length, accepted: tasks.filter(acceptedPlanTask).length },
+      } : {}),
     };
+  }
+
+  function acceptedPlanTask({ state, lifecycle }) {
+    return state === 'accepted' && lifecycle === 'done';
+  }
+
+  function aggregatePlan(row, tasks = readPlanTasks.all(row.sequence)) {
+    if (tasks.length === 0) return row;
+    if (tasks.some(({ lifecycle }) => lifecycle === 'canceled')) {
+      return { ...row, task_state: null, task_lifecycle: 'canceled' };
+    }
+    if (tasks.every(acceptedPlanTask)) {
+      return { ...row, task_state: 'accepted', task_lifecycle: 'done' };
+    }
+    const state = ['review', 'running', 'assigned'].find((current) => tasks.some((task) => task.state === current));
+    return { ...row, task_state: state ?? null, task_lifecycle: 'open' };
+  }
+
+  function accountView(row) {
+    return customerView(aggregatePlan(row));
   }
 
   function requireAccount(identity) {
@@ -154,7 +251,10 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
     const rows = listCoordinationQueue.all(accountId, cursor, PAGE_SIZE + 1);
     const visible = rows.slice(0, PAGE_SIZE);
     return {
-      requests: visible.map(({ sequence, ...candidate }) => candidate),
+      requests: visible.map(({ sequence, ...candidate }) => {
+        const tasks = readPlanTasks.all(sequence);
+        return tasks.length ? { ...candidate, plan_state: tasks } : candidate;
+      }),
       next_cursor: rows.length > PAGE_SIZE ? visible.at(-1).sequence : null,
     };
   }
@@ -169,7 +269,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       if (row.message !== message) {
         throw new TeamError('CONFLICT', 'This request ID already has a different message');
       }
-      return { request: customerView(row) };
+      return { request: accountView(row) };
     });
   }
 
@@ -204,7 +304,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       const row = readRequest(body.request_id);
       const round = readClarifications.all(row.sequence).find((item) => item.clarification_id === clarificationId);
       if (!round) throw new TeamError('REQUEST_NOT_FOUND', 'Clarification was not found');
-      if (round.answer === text) return { request: customerView(row) };
+      if (round.answer === text) return { request: accountView(row) };
       if (round.answer !== null || row.task_id !== null) {
         throw new TeamError('CONFLICT', 'This clarification is already closed');
       }
@@ -215,7 +315,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
 
   function link(row, taskId) {
     if (row.task_id === taskId) return ownerView(row);
-    if (row.task_id !== null || linkedRequest.get(taskId)) {
+    if (row.task_id !== null || linkedRequest.get(taskId, taskId)) {
       throw new TeamError('CONFLICT', 'This request or task is already linked');
     }
     if (readClarifications.all(row.sequence).at(-1)?.answer === null) {
@@ -231,11 +331,48 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
   function assign(body) {
     return board.tx(() => {
       const row = readRequest(body.customer_request_id);
+      if (readPlanPayload.get(row.sequence)) {
+        throw new TeamError('CONFLICT', 'This request already has a task plan');
+      }
       if (row.task_id === null && Object.hasOwn(body, 'expected_clarification_id')) {
         requireCurrentClarification(body, readClarifications.all(row.sequence).at(-1));
       }
       const { assignment } = assignTask(body, row.request_id);
       return { request: link(row, assignment.task_id), assignment };
+    });
+  }
+
+  function assignPlan(body) {
+    const tasks = readPlan(body.tasks);
+    const payload = JSON.stringify(tasks);
+    return board.tx(() => {
+      const row = readRequest(body.customer_request_id);
+      const prior = readPlanPayload.get(row.sequence);
+      if (prior) {
+        if (prior.payload !== payload) throw new TeamError('CONFLICT', 'This request already has a different task plan');
+        return { request: ownerView(row) };
+      }
+      if (row.task_id !== null) throw new TeamError('CONFLICT', 'This request already has a linked task');
+      const clarification = readClarifications.all(row.sequence).at(-1);
+      requireCurrentClarification(body, clarification);
+      if (clarification?.answer === null) {
+        throw new TeamError('CONFLICT', 'The customer must answer the pending clarification before dispatch');
+      }
+
+      insertPlan.run(row.sequence, payload);
+      const taskIds = new Map();
+      for (const [position, task] of tasks.entries()) {
+        const { id, depends_on: dependencies, ...assignment } = task;
+        const result = assignTask({
+          ...assignment,
+          request_id: String(position),
+          blocked_by: dependencies.map((dependency) => taskIds.get(dependency)),
+        }, row.request_id, { plan: true });
+        taskIds.set(id, result.assignment.task_id);
+        insertPlanTask.run(row.sequence, position, result.assignment.task_id);
+      }
+      linkRequest.run(taskIds.get(tasks[0].id), accountId, row.request_id);
+      return { request: ownerView(readRequest(row.request_id)) };
     });
   }
 
@@ -247,24 +384,40 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
       if (row.reply !== null) {
         throw new TeamError('CONFLICT', 'A result has already been sent for this request');
       }
-      if (row.task_state !== 'accepted' || row.task_lifecycle !== 'done') {
-        throw new TeamError('CONFLICT', 'The lead must accept the linked task before relaying a result');
+      const aggregate = aggregatePlan(row);
+      if (aggregate.task_state !== 'accepted' || aggregate.task_lifecycle !== 'done') {
+        throw new TeamError('CONFLICT', 'The lead must accept all linked tasks before relaying a result');
       }
       relayReply.run(message, Date.now(), accountId, row.request_id);
       return { request: ownerView(readRequest(row.request_id)) };
     });
   }
 
-  return {
+  function cancelTask(taskId, actor, reason, options) {
+    return board.tx(() => {
+      const result = board.cancelTask(taskId, actor, reason, options);
+      const plan = planForTask.get(taskId);
+      if (!plan) return result;
+      closeTaskChildren(taskId, reason);
+      for (const task of readPlanTasks.all(plan.request_sequence)) {
+        if (TERMINAL.has(task.lifecycle)) continue;
+        board.cancelTask(task.task_id, actor, reason);
+        closeTaskChildren(task.task_id, reason);
+      }
+      return result;
+    });
+  }
+
+  const routes = {
     'POST /customer/requests': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
     'POST /customer/requests/answer': { auth: 'device', handle: ({ identity, body }) => answer(identity, body) },
     'GET /customer/requests': { auth: 'device', handle: ({ identity, params }) => {
       requireAccount(identity);
-      return list(params, customerView);
+      return list(params, accountView);
     } },
     'GET /customer/requests/detail': { auth: 'device', handle: ({ identity, params }) => {
       requireAccount(identity);
-      return { request: customerView(readRequest(params.request_id)) };
+      return { request: accountView(readRequest(params.request_id)) };
     } },
     'GET /team/requests': { auth: 'owner', handle: ({ params }) => list(params, ownerView) },
     'GET /team/requests/queue': { auth: 'owner', handle: ({ params }) => coordinationQueue(params) },
@@ -273,10 +426,12 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask }) {
     }) },
     'POST /team/requests/clarify': { auth: 'owner', handle: ({ body }) => ask(body) },
     'POST /team/requests/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
+    'POST /team/requests/plan': { auth: 'owner', handle: ({ body }) => assignPlan(body) },
     'POST /team/requests/link': { auth: 'owner', handle: ({ body }) => {
       const taskId = assertNonEmptyString(body.task_id, 'task_id', 128);
       return board.tx(() => ({ request: link(readRequest(body.request_id), taskId) }));
     } },
     'POST /team/requests/relay': { auth: 'owner', handle: ({ body }) => relay(body) },
   };
+  return { routes, cancelTask };
 }
