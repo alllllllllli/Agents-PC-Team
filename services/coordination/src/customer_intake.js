@@ -408,6 +408,24 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     });
   }
 
+  function cancelPlan(body) {
+    return board.tx(() => {
+      const row = readRequest(body.request_id);
+      const tasks = readPlanTasks.all(row.sequence);
+      const lifecycle = aggregatePlan(row, tasks).task_lifecycle;
+      if (tasks.length === 0 || row.reply !== null || lifecycle === 'done') {
+        throw new TeamError('CONFLICT', 'Only a request with an unfinished plan can be canceled');
+      }
+      if (lifecycle === 'canceled') return { request: ownerView(row) };
+
+      const unfinished = tasks.find((task) => !TERMINAL.has(task.lifecycle));
+      if (!unfinished) throw new TeamError('CONFLICT', 'The plan has no unfinished tasks');
+      const lead = directory.roster({ accountId }).agents.find((agent) => agent.role === 'lead');
+      cancelTask(unfinished.task_id, lead?.agent_id ?? 'owner', 'Canceled by the team owner');
+      return { request: ownerView(readRequest(row.request_id)) };
+    });
+  }
+
   const routes = {
     'POST /customer/requests': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
     'POST /customer/requests/answer': { auth: 'device', handle: ({ identity, body }) => answer(identity, body) },
@@ -427,6 +445,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     'POST /team/requests/clarify': { auth: 'owner', handle: ({ body }) => ask(body) },
     'POST /team/requests/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/requests/plan': { auth: 'owner', handle: ({ body }) => assignPlan(body) },
+    'POST /team/requests/plan/cancel': { auth: 'owner', handle: ({ body }) => cancelPlan(body) },
     'POST /team/requests/link': { auth: 'owner', handle: ({ body }) => {
       const taskId = assertNonEmptyString(body.task_id, 'task_id', 128);
       return board.tx(() => ({ request: link(readRequest(body.request_id), taskId) }));

@@ -39,6 +39,7 @@ private:
     void ask_clarification(const QString& request_id, const QString& latest_clarification_id);
     void answer_clarification(const QString& request_id, const QString& clarification_id);
     void link_request(const QString& request_id);
+    void cancel_plan(const QString& request_id);
     void relay_result(const QString& request_id);
     void send_request(const QString& path, QJsonObject body, const QString& success_message,
                       const QString& pending_key = {});

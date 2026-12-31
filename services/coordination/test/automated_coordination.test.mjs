@@ -337,6 +337,10 @@ test('multi-device plans are atomic, resume after restart, and require accepted 
 
   const canceledRequestId = 'canceled-plan';
   await customer.api('/customer/requests', { request_id: canceledRequestId, message });
+  const cancelRoute = '/team/requests/plan/cancel';
+  const cancelPlan = { request_id: canceledRequestId };
+  await assert.rejects(owner(cancelRoute, { request_id: requestId }), { status: 409 });
+  await assert.rejects(owner(cancelRoute, cancelPlan), { status: 409 });
   const { request: canceledPlan } = await owner(planRoute, { ...payload, customer_request_id: canceledRequestId,
     tasks: [tasks[0], tasks[1], { ...tasks[0], id: 'extra' }, { ...tasks[1], id: 'final' }] });
   const [readyId, activeId, pendingId, cancelId] = canceledPlan.task_ids;
@@ -356,8 +360,12 @@ test('multi-device plans are atomic, resume after restart, and require accepted 
   const cancel = { taskId: cancelId, actor: 'lead', reason: 'The customer withdrew this request' };
   await assert.rejects(owner('/task/cancel', { ...cancel,
     expectedRevision: service.board.getTask(cancelId).version + 1 }), { status: 409 });
+  await assert.rejects(customer.api(cancelRoute, cancelPlan), { status: 401 });
   assert.equal(service.board.getTask(activeId).lifecycle, 'working');
-  await owner('/task/cancel', cancel);
+  const canceled = await owner(cancelRoute, cancelPlan);
+  assert.equal(canceled.request.status, 'canceled');
+  assert.deepEqual(canceled.request.task_progress, { total: 4, accepted: 1 });
+  assert.deepEqual(await owner(cancelRoute, cancelPlan), canceled);
   await owner('/task/cancel', cancel);
   assert.deepEqual([readyId, activeId, pendingId, cancelId, child.task_id]
     .map((id) => service.board.getTask(id).lifecycle), ['done', 'canceled', 'canceled', 'canceled', 'canceled']);

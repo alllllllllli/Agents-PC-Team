@@ -22,6 +22,7 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 - Sync session ID, source, stable device ID, revision hint, size, and update time. Keep local paths and conversation contents on their source devices.
 - Verify that Windows and Android clients signed into one account see both devices' session indexes and that another account sees neither.
 - Client-side paged `GET /session-index/changes` support includes account-isolated SQLite caching, cursor checks, and deletion markers. Verify [bidirectional sync with a physical Android device](acceptance.md#verify-genuine-session-indexes-in-both-directions) using a real workspace export.
+- The client can optionally scan and synchronize indexes once per minute while in the foreground. The preference is scoped to the service, account, and device. A native Windows regression verified that automatic synchronization preserves the selected list and page.
 - A repeatable local service smoke test verifies health, registered device authentication, index upload, same-account cross-device retrieval, and isolation of a second account. Run `npm run smoke` from `services/coordination`.
 
 ## Milestone 3: Durable control plane and worker path
@@ -44,6 +45,7 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 - Exercise disconnect, reconnect, lease expiry, retry, and reassignment behavior.
 - The Qt client has customer intake, a lead-agent task view, and a team tree with member ancestry, device, task, and presence. The coordinator can run continuously to clarify new requests, dispatch to available members, review evidence, and publish results. See [Customer intake](customer-intake.md).
 - The Windows OpenCode coordinator ran continuously through clarification, device execution, review, and reply. The Codex coordinator and worker also completed those steps using separate paired identities on the same Windows host. In a separate run, the Android emulator submitted a request through the native client and received the result after Windows Qt dispatch, execution by the installed Codex CLI, and Windows Qt acceptance.
+- The lead can dispatch a plan of two to four tasks across at least two paired devices. Dependent tasks wait for lead acceptance of their prerequisites and receive the accepted evidence. The owner can open each task or cancel the unfinished plan from the customer view. The local service integration covers two device identities, restart, cancellation, and reply delivery. Execution across physical devices remains part of [acceptance](acceptance.md#verify-a-lead-plan-across-worker-devices).
 
 ## Milestone 5: Runtime adapters, temporary subagents, and shared memory
 
@@ -55,8 +57,9 @@ Windows and Android share the Qt Widgets client. A Windows x64 Release ZIP and a
 ## Milestone 6: Sakura FRP connectivity and release readiness
 
 - Finish module-level migration and remove duplicate representations where compatibility permits.
-- The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. Verify upgrade and recovery against the live deployment.
+- The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. An isolated upgrade from `7d054e7` to `1416d7e` preserved this state, and the old revision reopened the pre-upgrade backup. Verify upgrade and recovery against the live deployment.
 - The [quick start](quick-start.md) covers pairing, session indexes, and the first task. The [contribution guide](../CONTRIBUTING.md) covers testing and Git backups.
+- The [Android release script](android-release.md) builds and verifies a signed ARM64 APK. Production signing and installation verification require the deployment's release key, a maintained Qt-compatible OpenSSL build, and a physical device.
 - Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. The service can terminate HTTPS directly. Local verification covered certificate validation, device pairing, and heartbeat. The development account reported two existing tunnels and a quota of two. Public verification needs a slot for the project or an existing tunnel designated for it.
 - Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
 

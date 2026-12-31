@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMessageBox>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QNetworkRequest>
@@ -335,6 +336,12 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
             });
             layout->addWidget(detail, 0, Qt::AlignLeft);
         }
+        if (!request_id.isEmpty() && !progress.isEmpty() && status == "in_progress"
+            && request.value("task_lifecycle").toString() == "open") {
+            auto* cancel = new QPushButton("取消任务计划…", card);
+            connect(cancel, &QPushButton::clicked, this, [this, request_id] { cancel_plan(request_id); });
+            layout->addWidget(cancel, 0, Qt::AlignLeft);
+        }
         if (task_ids.isEmpty() && !request_id.isEmpty() && status == "received") {
             if (rounds.size() < max_clarifications) {
                 auto* ask = new QPushButton("请需求方补充…", card);
@@ -438,6 +445,19 @@ void CustomerPage::link_request(const QString& request_id) {
         return;
     }
     send_request("/team/requests/link", {{"request_id", request_id}, {"task_id", task}}, "需求和任务已关联。");
+}
+
+void CustomerPage::cancel_plan(const QString& request_id) {
+    if (active_reply_ || !owner_mode_ || owner_token_.isEmpty()) return;
+    const auto service = service_;
+    const auto account = account_;
+    const auto token = owner_token_;
+    const auto choice = QMessageBox::question(this, "取消任务计划",
+        "停止这项需求的所有未完成任务和正在执行的子任务？已验收的结果会保留。",
+        QMessageBox::Yes | QMessageBox::No, QMessageBox::No);
+    if (choice != QMessageBox::Yes || !owner_mode_ || service_ != service || account_ != account
+        || owner_token_ != token) return;
+    send_request("/team/requests/plan/cancel", {{"request_id", request_id}}, "任务计划已取消。");
 }
 
 void CustomerPage::relay_result(const QString& request_id) {
