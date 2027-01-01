@@ -1,5 +1,9 @@
 # Windows and Android acceptance
 
+For the current Android client, install the [Eta APK](../apps/client-eta/docs/AGENTS_PC_TEAM.md) on an ARM64 device running Android 14 or later. Verify Eta's original chat and settings, then open **Settings → Agents-PC Team** to pair, confirm pairing after a relaunch, and send requests in captain and swarm modes. Verify Windows → Eta and Eta → Windows session indexes using the [quick start](quick-start.md#pair-android-and-sync-indexes). Record Eta results with the build revision and device independently of the earlier Qt Android runs below.
+
+## Earlier Qt Android builds
+
 Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
 
 ## Matched packages for checkpoint `2935da5`

@@ -1,6 +1,8 @@
-# Android ARM64 release
+# Qt Android ARM64 release
 
-Build the signed APK from a checked-out Git revision using PowerShell 7. Set the same Qt, Ninja, and Android NDK paths as for the [debug build](../README.md#build-the-c-client). Set the JDK and Android SDK paths. Install Android SDK Build Tools 35.0.0 or newer. If `GRADLE_USER_HOME` or `ANDROID_USER_HOME` is unset, the script puts that cache under the repository's `build/` directory. Point them to your existing caches on the project drive to reuse downloads.
+This guide covers the earlier Qt Android package. For the native Eta client, see the [Eta build and pairing guide](../apps/client-eta/docs/AGENTS_PC_TEAM.md).
+
+Build the signed Qt APK from a checked-out Git revision using PowerShell 7. Set `AGENTS_PC_TEAM_QT_ROOT` to the Qt 6.12.1 SDK, `AGENTS_PC_TEAM_NINJA` to the Ninja executable, and `ANDROID_NDK_ROOT` to NDK 27.2.12479018. Set `JAVA_HOME` to JDK 21 and `ANDROID_SDK_ROOT` to your Android SDK with Build Tools 35.0.0 or newer. If `GRADLE_USER_HOME` or `ANDROID_USER_HOME` is unset, the script puts that cache under the repository's `build/` directory. Point them to your existing caches on the project drive to reuse downloads.
 
 ## Prepare dependencies
 

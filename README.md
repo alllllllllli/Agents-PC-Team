@@ -2,7 +2,7 @@
 
 Agents-PC Team is a multi-device agent team system. A customer-facing AI receives requests and relays them to a lead agent. The lead agent plans work, delegates it to fixed team members, coordinates temporary subagents, and verifies the results. A shared team view shows ownership, device, current task, and status.
 
-The Qt client hosts the HTML interface and handles coordination, device credentials, and local session discovery. The Eta-based Android client uses Kotlin and Jetpack Compose, with the team workspace inside Eta's native settings and navigation.
+The Windows Qt client hosts the HTML interface and handles coordination, device credentials, and local session discovery. The [Android client](apps/client-eta/docs/AGENTS_PC_TEAM.md) builds on Eta with Kotlin, Jetpack Compose, and Miuix. Open **Settings → Agents-PC Team** in Eta to access the team workspace.
 
 Use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
 
@@ -65,7 +65,7 @@ Agents-PC Team's original modules are available under the [MIT License](LICENSE)
 - [Emil Kowalski's UI skills](https://github.com/emilkowalski/skills) informed the workspace appearance and interaction design.
 - [Eta](https://github.com/Mangi-11/Eta) by Mangi-11 and the Eta contributors provides the Android app, agent runtime, and native UI. This client is based on Eta v4.0.5 (`4142c5f`).
 - [Microsoft Research Freehand](https://github.com/microsoft/FreeHand) informed the minimal design of the built-in setup assistant.
-- The client uses [Qt](https://www.qt.io/) for its C++ host, [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) on Windows, and [Android WebView](https://developer.android.com/reference/android/webkit/WebView) on Android. The Android client also uses [OpenSSL](https://openssl-library.org/) for HTTPS. The Windows ZIP carries the Qt and WebView2 notices under `licenses/`. The Android APK carries the Qt and OpenSSL notices under `assets/licenses/`.
+- The Windows client uses [Qt](https://www.qt.io/) and [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/). The Windows ZIP carries their notices under `licenses/`. The earlier Qt Android APK used [Android WebView](https://developer.android.com/reference/android/webkit/WebView) and [OpenSSL](https://openssl-library.org/) and carried the Qt and OpenSSL notices under `assets/licenses/`.
 - The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.
 
 See the [source inventory](docs/source-inventory.md) for upstream revisions and the [Qt](licenses/Qt/NOTICE.md) and [OpenSSL](licenses/OpenSSL/NOTICE.md) notices for their license and source details.
@@ -79,7 +79,7 @@ See the [source inventory](docs/source-inventory.md) for upstream revisions and 
 5. Shared memory is accessed through a documented boundary so that agents can use consistent team context.
 6. UI and service modules communicate through contracts and adapters rather than relying on each other's internal data models.
 
-## Build the C++ client
+## Build the Windows Qt client
 
 The shared team contracts and read-only session index scanner build with MSVC and CMake.
 
@@ -89,34 +89,29 @@ The shared team contracts and read-only session index scanner build with MSVC an
 
 Session index synchronization sends source, device, session, and revision metadata. Titles, local paths, and transcripts stay on the source device. The service accepts paired tokens and credentials preconfigured with AGENTS_PC_TEAM_DEVICE_CREDENTIALS.
 
-Build the client with Qt 6.12.1. The presets use the MSVC 2022 x64 kit on Windows and the Android arm64-v8a kit, NDK 27.2.12479018, and JDK 21 for Android. [Qt for Android](https://doc.qt.io/qt-6/android.html)
+Build the Windows client with the Qt 6.12.1 MSVC 2022 x64 kit.
 
-Windows builds download a pinned WebView2 SDK. To use an extracted local copy, pass `-DAGENTS_PC_TEAM_WEBVIEW2_SDK=F:/tools/webview2-sdk/1.0.3537.50` when configuring. Install the Evergreen WebView2 Runtime on the target Windows machine. The Android client uses the device's WebView provider. [WebView2 Runtime distribution](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
+Windows builds download a pinned WebView2 SDK. To use an extracted local copy, pass `-DAGENTS_PC_TEAM_WEBVIEW2_SDK=F:/tools/webview2-sdk/1.0.3537.50` when configuring. Install the Evergreen WebView2 Runtime on the target Windows machine. [WebView2 Runtime distribution](https://learn.microsoft.com/microsoft-edge/webview2/concepts/distribution)
 
 Run `npm run smoke` from `services/coordination` to verify local health, cross-device index synchronization, account isolation, and recovery of paired devices, task evidence, and customer replies. The smoke test uses temporary credentials and storage. The [connectivity guide](docs/connectivity.md#back-up-and-restore-the-coordination-service) covers backing up a running deployment's data after a clean shutdown.
 
-Configure and build the Windows client and Android package with the project presets:
+Configure, build, and test the Windows client with these presets.
 
 ```powershell
 $env:AGENTS_PC_TEAM_QT_ROOT = 'F:\Qt\6.12.1'
 $env:AGENTS_PC_TEAM_NINJA = 'F:\tools\VS2022BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe'
-$env:ANDROID_SDK_ROOT = 'F:\android'
-$env:ANDROID_NDK_ROOT = 'F:\android\ndk\27.2.12479018'
 $cmake = 'F:\tools\cmake\4.5.2\bin\cmake.exe'
 
 & $cmake --preset windows-debug
 & $cmake --build --preset windows-debug --parallel 4
 & (Join-Path (Split-Path -Parent $cmake) 'ctest.exe') --preset windows-debug
-
-& $cmake --preset android-arm64-debug -DOPENSSL_ROOT_DIR=F:/android-openssl/ssl_3
-& $cmake --build --preset android-arm64-debug --parallel 4
 ```
 
-For Android, point `OPENSSL_ROOT_DIR` at the directory containing the Qt-compatible OpenSSL 3 shared libraries for your target ABI, or its parent directory with an `arm64-v8a` subdirectory. The APK packages `libcrypto_3.so` and `libssl_3.so` for Qt Network HTTPS support. Use artifact builds from a maintained OpenSSL release. [Qt OpenSSL deployment for Android](https://doc.qt.io/qt-6/android-openssl-support.html)
+## Build the Eta Android client
 
-The preset definitions live in [CMakePresets.json](CMakePresets.json). The Android Debug APK is written to `build/android-arm64-debug/apps/client/android-build/build/outputs/apk/debug/android-build-debug.apk`. If Gradle's distribution download times out on a new machine, change the generated wrapper's `distributionUrl` to a reachable Gradle mirror and keep its `distributionSha256Sum` intact. The task page keeps the service URL in application settings and holds the read token in memory for the current process.
+Follow the [Eta build and pairing guide](apps/client-eta/docs/AGENTS_PC_TEAM.md). The APK requires an ARM64 device running Android 14 or later.
 
-Use the [Android release guide](docs/android-release.md) to build, sign, and verify an ARM64 Release APK for a physical device.
+The [Qt Android package guide](docs/android-release.md) covers the earlier Android build.
 
 ## Run a local team
 
