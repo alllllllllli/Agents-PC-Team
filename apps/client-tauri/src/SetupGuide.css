@@ -1,0 +1,36 @@
+.setup-guide.conversation { padding-block-start: 12px; }
+
+.setup-guide .setup-transcript {
+  gap: 14px;
+  flex: 0 1 auto;
+  min-height: 118px;
+  max-height: max(150px, calc(100dvh - 325px));
+}
+
+.setup-exchange { display: flex; flex-direction: column; gap: 14px; }
+
+.setup-tools { display: grid; gap: 12px; padding: 12px 5px; }
+
+.setup-status { display: grid; gap: 6px; overflow-wrap: anywhere; }
+
+.setup-actions, .setup-topics { display: flex; flex-wrap: wrap; gap: 6px; }
+
+.setup-topics .text-button { min-height: 32px; padding: 4px 7px; }
+
+.setup-composer {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.setup-composer input {
+  flex: 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  padding: 0 8px;
+  color: var(--ink);
+  background: transparent;
+  border: 0;
+  border-radius: 6px;
+}
