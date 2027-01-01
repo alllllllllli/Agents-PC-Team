@@ -28,7 +28,7 @@ const topics = [
   {
     title: "怎样连接手机？",
     pattern: /手机|安卓|公网|异地|sakura|android|frp/i,
-    answer: "先准备手机可以访问并信任的 HTTPS 服务地址。当 Windows 和手机都使用这个地址时，在 Windows 为手机生成一个新配对码，再到 Eta 的「设置 → Agents-PC Team」输入地址、设备名称和配对码。",
+    answer: "用 SakuraFrp 建立公网入口后，将支持 HTTPS 的公网地址填入 Windows 的连接设置，在该地址下为手机生成新的配对码。到 Eta 的「设置 → Agents-PC Team」输入同一 HTTPS 地址、设备名称和配对码。",
   },
   {
     title: "怎样配对此设备？",
