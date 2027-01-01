@@ -25,6 +25,22 @@ $env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Owner key (at least 32 ASCII charac
 
 In a separate client profile, connect to `http://127.0.0.1:13091` and use the owner key to issue a pairing code. Pair a worker with a separate code. See the [quick start](../../docs/quick-start.md) for the team setup and dispatch steps. The preview listens on loopback. For a remote device, route trusted HTTPS through a reverse proxy on the server host.
 
+## Advertise the local HTTPS proxy
+
+When the same HTTPS proxy serves both the public origin and the local network, set `AGENTS_PC_TEAM_LAN_ADDRESSES` to its comma-separated private IP addresses and `AGENTS_PC_TEAM_LAN_PORT` to its HTTPS port. The Qt client first authenticates at the public origin, then checks whether an advertised address is on its local network. The local proxy must present a certificate trusted by the device for the configured public hostname. Both routes must forward to the same running Rust process so the instance identifiers match.
+
+## Import a stopped Node backup
+
+Follow the [Node backup procedure](../../docs/connectivity.md#back-up-and-restore-the-coordination-service). Use a disposable copy of the stopped Node data. Pick a new Rust directory outside that copy, with an existing parent directory.
+
+```powershell
+& ./bin/agents-pc-team-coordination.exe migrate-node 'F:\Agents-PC-Team-node-backup' 'F:\Agents-PC-Team-rust-import'
+```
+
+Start the preview with `AGENTS_PC_TEAM_DATA_DIR` set to the imported directory and `AGENTS_PC_TEAM_OWNER_ACCOUNT_ID` set to the account printed by the importer. The importer keeps paired devices, session indexes, and the task database together. It rejects active legacy board work, active tasks requiring OpenViking, and databases with SQLite journal sidecars. Back up the new directory separately after stopping Rust.
+
+To roll back after a rehearsal, stop Rust and restart Node with its pre-import data and original endpoint. Work written to the Rust dataset after import stays in the Rust dataset.
+
 ## Check compatibility and recovery
 
 From the repository root, run the same test harness against Node and Rust. Replace the executable path if `CARGO_TARGET_DIR` is set.
@@ -34,4 +50,4 @@ node services/coordination-rust/tests/acceptance.mjs --node
 node services/coordination-rust/tests/acceptance.mjs --rust services/coordination-rust/target/release/agents-pc-team-coordination.exe
 ```
 
-Preview state lives in the `coordination` subdirectory of the selected data directory. Stop the process before copying the entire directory. Use one Rust process per directory. The preview refuses a directory containing the Node task database `team.db`. Keep Node running for general use until the Rust migration and remaining features are verified. Existing task and evidence migration, built-in TLS and LAN discovery, and installation as an automatically restarted service are outside this preview.
+Preview state lives in the `coordination` subdirectory of the selected data directory. Stop the process before copying the entire directory. Use one Rust process per directory. The preview refuses to start directly on a directory containing the Node task database `team.db`. Continue to use Node for the existing installation while remote-device acceptance and service supervision are in progress.

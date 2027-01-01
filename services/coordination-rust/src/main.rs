@@ -1,6 +1,8 @@
 mod api;
 mod db;
 mod devices;
+mod migration;
+mod network;
 mod sessions;
 mod workflow;
 
@@ -27,6 +29,7 @@ use sha2::{Digest, Sha256};
 use crate::{
     api::{ApiError, require_token, success},
     devices::Devices,
+    network::LocalNetwork,
     sessions::Sessions,
     workflow::Workflow,
 };
@@ -35,6 +38,7 @@ struct Service {
     devices: Devices,
     workflow: Workflow,
     sessions: Sessions,
+    lan: LocalNetwork,
     owner: [u8; 32],
     read: [u8; 32],
     address: SocketAddr,
@@ -78,13 +82,16 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
     for unsupported in [
         "AGENTS_PC_TEAM_TLS_CERT_FILE",
         "AGENTS_PC_TEAM_TLS_KEY_FILE",
-        "AGENTS_PC_TEAM_LAN_PORT",
         "AGENTS_PC_TEAM_DEVICE_CREDENTIALS",
     ] {
         if env_value(unsupported).is_some() {
             return Err(format!("{unsupported} is unsupported by the Rust preview").into());
         }
     }
+    let lan = LocalNetwork::from_config(
+        env_value("AGENTS_PC_TEAM_LAN_ADDRESSES").as_deref(),
+        env_value("AGENTS_PC_TEAM_LAN_PORT").as_deref(),
+    )?;
     let port = env_value("AGENTS_PC_TEAM_PORT")
         .map(|port| port.parse())
         .transpose()?
@@ -115,6 +122,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         devices: Devices::open(&data.join("team.db.team.sqlite"), account.trim())?,
         workflow: Workflow::open(&data.join("rust-workflow.sqlite"))?,
         sessions: Sessions::open(&data.join("team.db.session-index.sqlite"))?,
+        lan,
         owner,
         read,
         address: listener.local_addr()?,
@@ -205,7 +213,7 @@ fn dispatch(
         ("GET", "/health") => {
             return Ok(json!({
                 "service": "Agents-PC Team coordination", "implementation": "rust-preview",
-                "version": env!("CARGO_PKG_VERSION"), "lan_instance": null,
+                "version": env!("CARGO_PKG_VERSION"), "lan_instance": service.lan.instance(),
                 "listen_host": service.address.ip().to_string(), "listen_port": service.address.port(),
             }));
         }
@@ -240,7 +248,7 @@ fn dispatch(
             } else {
                 require_token(headers, &service.owner, None)?;
             }
-            return Ok(json!({"instance": null, "candidates": []}));
+            return Ok(service.lan.discovery());
         }
         ("GET", "/team/agents") => {
             require_token(headers, &service.owner, None)?;
@@ -308,8 +316,21 @@ fn dispatch(
 
 #[tokio::main(worker_threads = 2)]
 async fn main() {
-    if let Err(error) = run().await {
-        eprintln!("[Agents-PC Team] coordination startup failed: {error}");
+    const USAGE: &str = "Usage: agents-pc-team-coordination [migrate-node <stopped-node-backup> <new-rust-data-directory>]";
+    let args = env::args_os().skip(1).collect::<Vec<_>>();
+    let result = match args.as_slice() {
+        [] => run().await,
+        [mode, source, destination] if mode == "migrate-node" => {
+            migration::migrate(source.as_ref(), destination.as_ref())
+        }
+        [help] if help == "--help" || help == "-h" => {
+            println!("{USAGE}");
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    };
+    if let Err(error) = result {
+        eprintln!("[Agents-PC Team] coordination failed: {error}");
         std::process::exit(1);
     }
 }
