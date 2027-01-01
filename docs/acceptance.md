@@ -49,7 +49,13 @@ On the S5, the isolated `a7083a8` Android 12L ARM64 acceptance build paired with
 
 Windows Tauri opened the same request from the owner queue and dispatched it to a separately paired Windows worker. The worker executed Codex and submitted `72`. The owner accepted the evidence and sent the result from Tauri. Eta displayed the request as completed over the same WideWired HTTPS connection.
 
-The Eta native chat screen created a session using an isolated test model endpoint. Eta published one session index, displayed that index under the S5 device, and reported zero updates on the next sync. Bidirectional index synchronization, automatic route selection and fallback, and public-tunnel access remain separate acceptance checks.
+The Eta native chat screen created a session using an isolated test model endpoint. Eta published one session index, displayed that index under the S5 device, and reported zero updates on the next sync. Bidirectional index synchronization and public-tunnel access remain separate acceptance checks.
+
+### Eta automatic local route on Android 12L
+
+The isolated ARM64 test build `d5e72ef` paired through a configured HTTPS hostname that reached the saved endpoint through ADB reverse. Authenticated discovery returned a WideWired candidate. Eta validated the original TLS hostname and coordination instance on that candidate before sending a device heartbeat and reading the customer queue directly from the S5's WideWired address.
+
+Closing the direct listener left the configured route available. Eta read the customer queue and refreshed its heartbeat through that route. After reopening the listener and allowing a discovery interval, Eta validated the direct route again and returned to it without pairing again. Each recorded app request returned HTTP 200. The temporary ADB reverse entry was removed after the test.
 
 ## Earlier Qt Android builds
 
