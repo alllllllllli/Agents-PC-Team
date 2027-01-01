@@ -1,4 +1,9 @@
+[CmdletBinding(DefaultParameterSetName = 'Bun')]
 param(
+    [Parameter(ParameterSetName = 'Node')]
+    [switch] $Node,
+
+    [Parameter(ParameterSetName = 'RustPreview')]
     [switch] $RustPreview
 )
 
@@ -22,12 +27,26 @@ if ($RustPreview) {
     }
     if (-not $env:AGENTS_PC_TEAM_PORT) { $env:AGENTS_PC_TEAM_PORT = '13091' }
 } else {
-    $node = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (-not $node) {
-        throw 'Node.js 22.5 or newer is required. Install it and reopen the launcher.'
+    $entryPoint = Join-Path $repositoryRoot 'services/coordination/src/agents_pc_team_service.js'
+    if ($Node) {
+        $runtime = Get-Command node.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $runtime) {
+            throw 'The -Node option requires Node.js 22.5 or newer on PATH.'
+        }
+        $serviceArguments = @($entryPoint)
+    } else {
+        $runtime = Get-Command bun.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+        if (-not $runtime) {
+            throw 'Install Bun 1.5.0 or newer, add it to PATH, and reopen the launcher. Use -Node to start with Node.js.'
+        }
+        $version = & $runtime.Source --version
+        $bunVersion = $null
+        if ($LASTEXITCODE -ne 0 -or -not [version]::TryParse($version, [ref] $bunVersion) -or $bunVersion -lt [version] '1.5.0') {
+            throw "Bun 1.5.0 or newer is required. Found '$version'. Use -Node to start with Node.js."
+        }
+        $serviceArguments = @('--no-env-file', '--no-install', $entryPoint)
     }
-    $service = $node.Source
-    $serviceArguments = @(Join-Path $repositoryRoot 'services/coordination/src/agents_pc_team_service.js')
+    $service = $runtime.Source
 
     if (-not $env:AGENTS_PC_TEAM_DATA_DIR -and [IO.Path]::GetPathRoot($repositoryRoot) -eq 'F:\') {
         $env:AGENTS_PC_TEAM_DATA_DIR = 'F:\Agents-PC-Team-data'

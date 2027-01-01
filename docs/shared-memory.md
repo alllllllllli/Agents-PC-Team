@@ -9,7 +9,7 @@ Store approved Markdown or text documents in `viking://resources/projects/agents
 ```powershell
 $env:AGENTS_PC_TEAM_OPENVIKING_ORIGIN = 'http://127.0.0.1:1933'
 $env:AGENTS_PC_TEAM_OPENVIKING_API_KEY = Read-Host 'OpenViking project reader key' -MaskInput
-npm --prefix services/coordination start
+bun --cwd services/coordination run start
 ```
 
 Use HTTPS for a remote OpenViking server. The service accepts up to eight exact document URIs per task. Each document can be up to 16 KiB of UTF-8. The coordination service retrieves the text for the worker at execution time and keeps the URI with the assignment. A worker passes the granted text to the configured runtime as task context, so grant only documents approved for that runtime. Task results and evidence follow the usual review workflow.

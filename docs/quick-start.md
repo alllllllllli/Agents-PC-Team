@@ -8,15 +8,17 @@ On Windows, open **客服 → 配置助手** for the built-in setup guide. It op
 
 ## Start the service and pair Windows
 
-1. On the PC with the repository, install Node.js 22.5 or later.
+1. On the PC with the repository, install Bun 1.5.0 or later and make `bun` available on `PATH`.
 2. Double-click `start-coordination.cmd` in the repository root and leave the window open while the service runs. The launcher generates a new owner token on every run and prints it in the window for pairing and team administration. Existing device pairings continue to work when the service restarts with the same data directory. On a checkout on `F:`, the launcher defaults to `F:\Agents-PC-Team-data`. For an existing deployment, set `AGENTS_PC_TEAM_DATA_DIR` to its current data directory before launching.
 
    To use a fixed owner token, start the service directly from the repository root in PowerShell 7. Enter a token of at least 32 bytes.
 
    ```powershell
    $env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInput
-   npm --prefix services/coordination start
+   bun --cwd services/coordination run start
    ```
+
+   To use Node.js 22.5 or later, run `start-coordination.cmd -Node`.
 
 3. Install the Microsoft Edge WebView2 Runtime if the PC does not have it. Extract the entire Windows Release ZIP and open `bin/agents_pc_team_client.exe`. See the [Windows build instructions](../README.md#build-the-windows-qt-client).
 4. In **团队**, enter `http://127.0.0.1:13090`. Choose **生成配对码…**, enter the owner token, and use the resulting code in **配对此设备…**. Select **刷新团队** and check that your Windows device appears.

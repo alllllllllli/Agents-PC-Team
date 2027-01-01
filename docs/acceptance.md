@@ -33,7 +33,7 @@ You can run the physical-device checks on a private network before the Sakura tu
 
 ## Check the installation
 
-1. Start coordination with `npm --prefix services/coordination start` using the selected network settings. See the [local team setup](../README.md#run-a-local-team) for the owner token.
+1. Start coordination with `bun --cwd services/coordination run start` using the selected network settings. See the [local team setup](../README.md#run-a-local-team) for the owner token.
 2. Launch the Windows client from the full extracted ZIP. Install the APK on the Android device. Enter the same coordination origin in **团队** on both clients.
 3. From **团队**, generate a separate one-time code for each client and pair using **配对此设备…**. Refresh the team roster and verify two device entries. Close and reopen each client, then verify both devices return online with their existing identities.
 4. Pair the worker running on a separate computer and give it a distinct device name. Create a lead and a fixed member bound to that worker device. Start the worker using [the setup instructions](../README.md#run-a-local-team) and confirm the roster shows it online.

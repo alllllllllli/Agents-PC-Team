@@ -4,11 +4,13 @@
   "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "start": "node src/agents_pc_team_service.js",
+    "start": "bun --no-env-file --no-install src/agents_pc_team_service.js",
+    "start:node": "node src/agents_pc_team_service.js",
     "smoke": "node tools/smoke-product-service.mjs",
     "test": "node tools/test-service.mjs"
   },
   "engines": {
+    "bun": ">=1.5.0",
     "node": ">=22.5"
   }
 }

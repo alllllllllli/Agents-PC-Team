@@ -116,11 +116,13 @@ The [Qt Android package guide](docs/android-release.md) covers the earlier Andro
 
 ## Run a local team
 
-Start the coordination service with Node.js 22.5 or later and an owner token of at least 32 bytes. In PowerShell 7, use a masked prompt to enter the token.
+Install Bun 1.5.0 or later and make `bun` available on `PATH`. On Windows, run `start-coordination.cmd` to start the service with Bun. The launcher generates and displays a fresh owner token on each launch. For the Node.js fallback, run `start-coordination.cmd -Node` with Node.js 22.5 or later installed.
+
+To start the service with an owner token you supply, enter it at a masked prompt in PowerShell 7. The token must contain at least 32 bytes.
 
 ```powershell
 $env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInput
-npm --prefix services/coordination start
+bun --cwd services/coordination run start
 ```
 
 The default endpoint is `http://127.0.0.1:13090`. Use the [connectivity guide](docs/connectivity.md) when the client and service run on different devices. In the Qt client, set the coordination address in **团队**, select **生成配对码…**, and enter the owner token. Use **配对此设备…** on each device with a fresh code. The team page can also create the lead agent and bind a fixed member to a paired device.
@@ -164,7 +166,7 @@ On Windows, an installed OpenCode desktop client can provide `opencode-cli.exe`.
 
 Codex and OpenCode workers can delegate work to [temporary subagents](docs/temporary-subagents.md) on the same device and review their evidence before submitting the parent task.
 
-Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build the Windows client ZIP with its Qt dependencies. Add `-IncludeCoordinationPreview` from an x64 MSVC developer terminal to also bundle the standalone Rust service and its launcher. The existing Node coordination service and worker run from this repository.
+Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build the Windows client ZIP with its Qt dependencies. Add `-IncludeCoordinationPreview` from an x64 MSVC developer terminal to also bundle the standalone Rust service and its launcher. The JavaScript coordination service runs on Bun by default. The worker and full JavaScript service tests use Node.js.
 
 The [Rust coordination preview](services/coordination-rust/README.md) has its own build, startup, and recovery instructions.
 

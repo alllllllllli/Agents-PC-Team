@@ -11,7 +11,7 @@ $env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInpu
 $env:AGENTS_PC_TEAM_PORT = '8443'
 $env:AGENTS_PC_TEAM_TLS_CERT_FILE = 'F:\team-deployment\fullchain.pem'
 $env:AGENTS_PC_TEAM_TLS_KEY_FILE = 'F:\team-deployment\privkey.pem'
-npm --prefix services/coordination start
+bun --cwd services/coordination run start
 ```
 
 The listener defaults to `127.0.0.1`, so run the Sakura client on the same host. The service requires TLS 1.2 or newer on network interfaces. Both PEM files are required for HTTPS and are loaded at startup. Restart the service after replacing the files. A deployment with its own HTTPS reverse proxy can leave the two TLS settings unset and forward to the service's loopback HTTP port, `13090` by default.
