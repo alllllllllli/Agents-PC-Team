@@ -1,6 +1,16 @@
 # Windows and Android acceptance
 
-For the current Android client, install the [Eta APK](../apps/client-eta/docs/AGENTS_PC_TEAM.md) on an ARM64 device running Android 14 or later. Verify Eta's original chat and settings, then open **Settings → Agents-PC Team** to pair, confirm pairing after a relaunch, and send requests in captain and swarm modes. Verify Windows → Eta and Eta → Windows session indexes using the [quick start](quick-start.md#pair-android-and-sync-indexes). Record Eta results with the build revision and device independently of the earlier Qt Android runs below.
+## Windows Tauri and Eta on physical devices
+
+Record the revision and SHA-256 of each package, the Windows and Android versions, the coordination implementation, and whether the connection uses the LAN or the public tunnel.
+
+1. Set up one HTTPS origin that Windows, Android, and any workers can reach and trust. Bun can terminate TLS with the [coordination HTTPS settings](connectivity.md#start-the-https-listener). For the Rust preview, use an HTTPS reverse proxy in front of the loopback HTTP listener on port `13091`. Probe the HTTPS endpoint from another device before pairing.
+2. Install the [Windows Tauri client](../apps/client-tauri/README.md) and the [Eta APK](../apps/client-eta/docs/AGENTS_PC_TEAM.md). Check the minimum Android version and ABI of the specific APK. Verify that Eta's original chat and settings open on the phone.
+3. In Windows Qt, use **团队 → 生成配对码…** with the same HTTPS origin and the current owner key. Generate separate codes for Tauri, Eta, and any worker you will use. Pair Tauri under **连接设置** and Eta under **Settings → Agents-PC Team**. Fully exit and reopen each app, then confirm the service sees the same device IDs and refreshed heartbeats.
+4. With Windows Qt paired to that origin, create a test session in one of the [supported Windows sources](session-index-sync.md#windows-sources) and select **会话 → 扫描并同步索引**. Refresh **Session index** in Eta and verify the Windows session ID and publishing device. Create a session in Eta, select **Sync Eta session index**, and refresh **会话索引** in Tauri to verify the `eta` record and source device. Repeat the sync and check that a record appears once per publishing device. Record IDs and timestamps only.
+5. Follow [the worker setup](quick-start.md#run-a-member-and-complete-a-request) and use Windows Qt for the owner actions. Submit a deterministic request in Eta **Customer chat**. Verify any follow-up question and answer, dispatch to the named worker, review its evidence, and relay the accepted result. Confirm Eta and Windows Tauri display the same result. Repeat in swarm mode with two worker devices if verifying peer collaboration.
+
+Record physical runs separately from service tests that use a simulated Android device or a loopback endpoint.
 
 ## Earlier Qt Android builds
 
