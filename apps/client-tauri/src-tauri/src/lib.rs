@@ -191,6 +191,13 @@ impl Coordination {
             )));
         }
         let mut bytes = Vec::new();
+        let invalid_response = |message| {
+            if direct {
+                RequestError::Gateway(message)
+            } else {
+                RequestError::Response(message)
+            }
+        };
         let max_response = if network_probe {
             32 * 1024
         } else {
@@ -202,13 +209,16 @@ impl Coordination {
             .map_err(|_| RequestError::Transport("读取服务响应失败。"))?
         {
             if chunk.len() > max_response - bytes.len() {
-                return Err(RequestError::Response("服务响应过长。".to_owned()));
+                return Err(invalid_response("服务响应过长。".to_owned()));
             }
             bytes.extend_from_slice(&chunk);
         }
-        let result: Value = serde_json::from_slice(&bytes).map_err(|_| {
-            RequestError::Response(format!("协调服务返回了未知格式（HTTP {status}）。"))
-        })?;
+        let unknown_format =
+            || invalid_response(format!("协调服务返回了未知格式（HTTP {status}）。"));
+        let result: Value = serde_json::from_slice(&bytes).map_err(|_| unknown_format())?;
+        if direct && result["ok"].as_bool().is_none() {
+            return Err(unknown_format());
+        }
         if !status.is_success() || result["ok"].as_bool() != Some(true) {
             return Err(RequestError::Response(
                 result["error"]["message"]

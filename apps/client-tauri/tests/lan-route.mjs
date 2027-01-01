@@ -10,7 +10,20 @@ if (!certPath || !keyPath) {
   throw new Error("Pass the certificate and key files for team.example.test.");
 }
 const tls = { cert: readFileSync(certPath), key: readFileSync(keyPath) };
-const counts = { lan_post: 0, origin_post: 0, credential_on_probe: 0 };
+const counts = {
+  lan_post: 0,
+  origin_post: 0,
+  lan_html_post: 0,
+  origin_html_post: 0,
+  origin_denied_get: 0,
+  credential_on_probe: 0,
+};
+
+const proxyResponses = {
+  "/html-get": ["text/html", "<html>Proxy sign-in page</html>"],
+  "/malformed-get": ["application/json", '{"ok":'],
+  "/unexpected-json-get": ["application/json", '{"status":"ready"}'],
+};
 
 async function startFixture(via) {
   const server = createServer(tls, (request, response) => {
@@ -27,6 +40,32 @@ async function startFixture(via) {
     }
     if (request.url === "/counts") body = counts;
     if (request.method === "POST" && request.url === "/drop-post") counts[via + "_post"] += 1;
+    if (request.method === "POST" && request.url === "/html-post") {
+      counts[via + "_html_post"] += 1;
+      if (via === "lan") {
+        request.resume();
+        request.on("end", () => {
+          response.writeHead(200, { "content-type": "text/html" });
+          response.end("<html>Unexpected response after the write</html>");
+        });
+        return;
+      }
+    }
+    if (request.url === "/denied-get") {
+      if (via === "origin") counts.origin_denied_get += 1;
+      response.writeHead(401, { "content-type": "application/json" });
+      response.end(JSON.stringify({
+        ok: false,
+        error: { code: "UNAUTHORIZED", message: "Fixture device is revoked." },
+      }));
+      return;
+    }
+    if (via === "lan" && Object.hasOwn(proxyResponses, request.url)) {
+      const [contentType, content] = proxyResponses[request.url];
+      response.writeHead(200, { "content-type": contentType });
+      response.end(content);
+      return;
+    }
     if (via === "lan" && request.url === "/gateway-get") {
       response.writeHead(502);
       response.end();

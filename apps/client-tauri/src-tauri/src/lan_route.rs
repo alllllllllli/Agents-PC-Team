@@ -448,6 +448,38 @@ mod tests {
             assert!(!direct);
             assert!(connection.lan.state.lock().unwrap().selected.is_none());
 
+            for path in ["/html-get", "/malformed-get", "/unexpected-json-get"] {
+                connection.lan.state.lock().unwrap().selected = Some(valid.clone());
+                let (result, direct) = coordination
+                    .request_selected(&connection, Some(valid.clone()), path, auth, None)
+                    .await
+                    .unwrap();
+                assert_eq!(result["via"], "origin", "{path}");
+                assert!(!direct, "{path}");
+                assert!(connection.lan.state.lock().unwrap().selected.is_none());
+            }
+
+            connection.lan.state.lock().unwrap().selected = Some(valid.clone());
+            let error = coordination
+                .request_selected(&connection, Some(valid.clone()), "/denied-get", auth, None)
+                .await
+                .unwrap_err();
+            assert_eq!(error, "Fixture device is revoked.");
+            assert!(connection.lan.state.lock().unwrap().selected.is_some());
+
+            connection.lan.state.lock().unwrap().selected = Some(valid.clone());
+            let result = coordination
+                .request_selected(
+                    &connection,
+                    Some(valid.clone()),
+                    "/html-post",
+                    auth,
+                    Some(serde_json::json!({ "id": "write-then-html" })),
+                )
+                .await;
+            assert!(result.is_err());
+            assert!(connection.lan.state.lock().unwrap().selected.is_none());
+
             connection.lan.state.lock().unwrap().selected = Some(valid.clone());
             let result = coordination
                 .request_selected(
@@ -466,6 +498,9 @@ mod tests {
                 .unwrap();
             assert_eq!(result["lan_post"], 1);
             assert_eq!(result["origin_post"], 0);
+            assert_eq!(result["lan_html_post"], 1);
+            assert_eq!(result["origin_html_post"], 0);
+            assert_eq!(result["origin_denied_get"], 0);
             assert_eq!(result["credential_on_probe"], 0);
         });
     }
