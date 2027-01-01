@@ -8,7 +8,7 @@ Record the revision and SHA-256 of each package, the Windows and Android version
 2. Install the [Windows Tauri client](../apps/client-tauri/README.md) and the [Eta APK](../apps/client-eta/docs/AGENTS_PC_TEAM.md). Check the minimum Android version and ABI of the specific APK. Verify that Eta's original chat and settings open on the phone.
 3. In Windows Tauri, enter the HTTPS origin under **连接设置** and use **为设备生成配对码** with the current owner key. Generate separate codes for Tauri, Eta, and each worker. Pair Windows under **连接设置 → 配对此设备** and Eta under **Settings → Agents-PC Team**. Fully exit and reopen each app, then confirm the service sees the same device IDs and refreshed heartbeats.
 4. Create a test session in one of the [supported Windows sources](session-index-sync.md#windows-sources) and select **会话索引 → 扫描并同步本机会话** in Tauri. Refresh **Session index** in Eta and verify the Windows session ID and publishing device. Create a session in Eta, select **Sync Eta session index**, and refresh **会话索引** in Tauri to verify the `eta` record and source device. Repeat the sync and check that a record appears once per publishing device. Record IDs and timestamps only.
-5. Follow [the worker setup](quick-start.md#run-a-member-and-complete-a-request). Submit a deterministic request in Eta **Customer chat**. In Windows Tauri, open **客服 → 处理需求**, unlock with the current owner key, and dispatch to the named fixed member. Refresh the request after evidence arrives, review it, and relay the accepted result. Confirm Eta and Windows Tauri display the same result. Use the Qt owner workflow to verify a follow-up question or a multi-task plan with two worker devices.
+5. Follow [the worker setup](quick-start.md#run-a-member-and-complete-a-request). Submit a deterministic request in Eta **Customer chat**. In Windows Tauri, open **客服 → 处理需求**, unlock with the current owner key, and dispatch to the named fixed member. Refresh the request after evidence arrives, review it, and relay the accepted result. Confirm Eta and Windows Tauri display the same result. Use the Tauri owner view to verify a follow-up question and [a multi-task plan with two worker devices](#verify-a-lead-plan-across-worker-devices).
 
 Record physical runs separately from service tests that use a simulated Android device or a loopback endpoint.
 
@@ -67,7 +67,7 @@ The application refreshed the roster through the configured endpoint when the Wi
 
 ### Windows x64 preview package
 
-The unsigned Tauri NSIS installer was built from `b894434` (SHA-256 `416243262ea1595f1df9ed4d08fd91607ddf146661f2527741370318913e8b39`). The native HTTPS regression test verified read fallback after a gateway or malformed response, preservation of authorization errors, and a single attempt for writes. The install and uninstall checks for this particular installer are pending. Earlier Tauri installers were used for the Windows and S5 acceptance runs above.
+The unsigned Tauri NSIS installer was built from `b894434` (SHA-256 `416243262ea1595f1df9ed4d08fd91607ddf146661f2527741370318913e8b39`). The native HTTPS regression test verified read fallback after a gateway or malformed response, preservation of authorization errors, and a single attempt for writes. On Windows 10, the installer registered the x64 app on the F drive and launched a window with a separate WebView2 profile. Silent uninstall in update mode removed the test files and registration. The original installation files and registry entries matched their checkpoints. Earlier Tauri installers were used for the Windows and S5 acceptance runs above.
 
 ### Android 12 ARM64 preview package
 
@@ -137,6 +137,6 @@ The existing [coordination smoke test](connectivity.md#back-up-and-restore-the-c
 
 ## Verify the public HTTPS deployment
 
-1. Start the project tunnel and run the [HTTPS endpoint probe](connectivity.md#check-a-coordination-endpoint) against its public origin. Use that origin on Windows, Android, and the workers.
+1. Start the [dedicated SakuraFrp tunnel](connectivity.md#use-sakura-managed-https) and run the [HTTPS endpoint probe](connectivity.md#check-a-coordination-endpoint) against its public origin. Use that origin on Windows, Android, and the workers.
 2. Connect Android from mobile data or another network outside the server's LAN. Repeat installation and pairing, bidirectional session index synchronization, and the customer and lead-plan workflows on the public origin.
 3. Disconnect and reconnect Android, then refresh the team and customer views. Confirm the existing pairing still works, its heartbeat resumes, and the accepted tasks and customer reply are still visible. Record the public origin and results with the local run recorded separately.
