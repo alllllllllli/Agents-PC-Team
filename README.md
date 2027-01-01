@@ -42,6 +42,7 @@ flowchart LR
 apps/
   client/              Qt client with an HTML interface
   client-eta/          Eta-based Android client
+  client-tauri/        Windows Tauri desktop preview
 services/
   coordination/        Task dispatch, handoff, leases, and acceptance
   coordination-rust/   Standalone coordination preview
@@ -166,6 +167,8 @@ Codex and OpenCode workers can delegate work to [temporary subagents](docs/tempo
 Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build the Windows client ZIP with its Qt dependencies. Add `-IncludeCoordinationPreview` from an x64 MSVC developer terminal to also bundle the standalone Rust service and its launcher. The existing Node coordination service and worker run from this repository.
 
 The [Rust coordination preview](services/coordination-rust/README.md) has its own build, startup, and recovery instructions.
+
+The [Windows Tauri preview](apps/client-tauri/README.md) uses React and TypeScript with Rust for service requests. It supports pairing, roster browsing, session index reading, and customer chat.
 
 ## Back up a Git checkpoint
 

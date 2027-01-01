@@ -1,0 +1,240 @@
+use std::{net::IpAddr, sync::Mutex, time::Duration};
+
+use reqwest::{Client, Url, redirect::Policy};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use tauri::State;
+
+type Reply<T> = Result<T, String>;
+
+#[derive(Clone)]
+struct Connection {
+    endpoint: Url,
+    token: String,
+}
+
+struct Coordination {
+    client: Client,
+    connection: Mutex<Option<Connection>>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Health {
+    service: String,
+    implementation: Option<String>,
+    version: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Pairing {
+    account_id: String,
+    device_id: String,
+    token: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Device {
+    account_id: String,
+    device_id: String,
+    name: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Captain,
+    Swarm,
+}
+
+fn coordination_origin(input: &str) -> Reply<Url> {
+    let invalid = || "请输入协调服务地址，例如 http://127.0.0.1:13091。".to_owned();
+    let url = Url::parse(input.trim()).map_err(|_| invalid())?;
+    if url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.path() != "/"
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(invalid());
+    }
+    let host = url.host_str().unwrap_or_default();
+    let loopback = host == "localhost"
+        || host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if url.scheme() != "https" && !(url.scheme() == "http" && loopback) {
+        return Err("其他设备只能通过 HTTPS 连接。".to_owned());
+    }
+    Ok(url)
+}
+
+impl Coordination {
+    async fn request(
+        &self,
+        origin: &Url,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Reply<Value> {
+        let endpoint = origin.join(path).expect("static coordination path");
+        let mut request = if let Some(body) = body {
+            self.client.post(endpoint).json(&body)
+        } else {
+            self.client.get(endpoint)
+        };
+        if let Some(token) = token {
+            request = request.header("x-team-device-token", token);
+        }
+        let mut response = request
+            .send()
+            .await
+            .map_err(|_| "无法连接协调服务，请检查地址和连接。".to_owned())?;
+        let status = response.status();
+        let mut bytes = Vec::new();
+        const MAX_RESPONSE: usize = 2 * 1024 * 1024;
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|_| "读取服务响应失败。".to_owned())?
+        {
+            if chunk.len() > MAX_RESPONSE - bytes.len() {
+                return Err("服务响应过长。".to_owned());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let result: Value = serde_json::from_slice(&bytes)
+            .map_err(|_| format!("协调服务返回了未知格式（HTTP {status}）。"))?;
+        if !status.is_success() || result["ok"].as_bool() != Some(true) {
+            return Err(result["error"]["message"]
+                .as_str()
+                .unwrap_or("协调服务拒绝了请求。")
+                .to_owned());
+        }
+        Ok(result)
+    }
+
+    async fn paired_request(&self, path: &str, body: Option<Value>) -> Reply<Value> {
+        let session = self
+            .connection
+            .lock()
+            .map_err(|_| "无法读取配对状态。")?
+            .clone()
+            .ok_or("请先配对此设备。")?;
+        self.request(&session.endpoint, path, Some(&session.token), body)
+            .await
+    }
+
+    async fn health(&self, origin: &Url) -> Reply<Health> {
+        let health: Health =
+            serde_json::from_value(self.request(origin, "/health", None, None).await?)
+                .map_err(|_| "该地址未返回 Agents-PC Team 服务信息。")?;
+        if health.service != "Agents-PC Team coordination" {
+            return Err("该地址未运行 Agents-PC Team 协调服务。".to_owned());
+        }
+        Ok(health)
+    }
+}
+
+#[tauri::command]
+async fn check_service(state: State<'_, Coordination>, endpoint: String) -> Reply<Health> {
+    state.health(&coordination_origin(&endpoint)?).await
+}
+
+#[tauri::command]
+async fn pair_device(
+    state: State<'_, Coordination>,
+    endpoint: String,
+    code: String,
+    name: String,
+) -> Reply<Device> {
+    let endpoint = coordination_origin(&endpoint)?;
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 64 || code.trim().is_empty() || code.len() > 128 {
+        return Err("请输入设备名称和有效的配对码。".to_owned());
+    }
+    state.health(&endpoint).await?;
+    let body = json!({"name": name, "code": code.trim(), "platform": "windows"});
+    let pairing: Pairing = serde_json::from_value(
+        state
+            .request(&endpoint, "/devices/pair", None, Some(body))
+            .await?,
+    )
+    .map_err(|_| "服务未返回完整的设备凭据。")?;
+    *state.connection.lock().map_err(|_| "无法保存配对状态。")? = Some(Connection {
+        endpoint,
+        token: pairing.token,
+    });
+    Ok(Device {
+        account_id: pairing.account_id,
+        device_id: pairing.device_id,
+        name: name.to_owned(),
+    })
+}
+
+#[tauri::command]
+async fn disconnect(state: State<'_, Coordination>) -> Reply<()> {
+    *state.connection.lock().map_err(|_| "无法清除配对状态。")? = None;
+    Ok(())
+}
+
+#[tauri::command]
+async fn team_roster(state: State<'_, Coordination>) -> Reply<Value> {
+    state.paired_request("/team/roster", None).await
+}
+
+#[tauri::command]
+async fn list_requests(state: State<'_, Coordination>) -> Reply<Value> {
+    state.paired_request("/customer/requests", None).await
+}
+
+#[tauri::command]
+async fn list_sessions(state: State<'_, Coordination>, cursor: Option<u64>) -> Reply<Value> {
+    state
+        .paired_request(
+            &format!(
+                "/session-index/changes?cursor={}&limit=100",
+                cursor.unwrap_or(0)
+            ),
+            None,
+        )
+        .await
+}
+
+#[tauri::command]
+async fn send_request(
+    state: State<'_, Coordination>,
+    message: String,
+    mode: Mode,
+    client_request_id: String,
+) -> Reply<Value> {
+    let body = json!({"message": message.trim(), "collaboration_mode": mode, "request_id": client_request_id});
+    state.paired_request("/customer/requests", Some(body)).await
+}
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let client = Client::builder()
+        .redirect(Policy::none())
+        .timeout(Duration::from_secs(8))
+        .build()
+        .expect("could not initialize coordination HTTP client");
+    tauri::Builder::default()
+        .manage(Coordination {
+            client,
+            connection: Mutex::new(None),
+        })
+        .invoke_handler(tauri::generate_handler![
+            check_service,
+            pair_device,
+            disconnect,
+            team_roster,
+            list_requests,
+            list_sessions,
+            send_request
+        ])
+        .run(tauri::generate_context!())
+        .expect("failed to start Agents-PC Team");
+}
