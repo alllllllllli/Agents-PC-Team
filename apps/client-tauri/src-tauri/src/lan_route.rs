@@ -317,6 +317,28 @@ mod tests {
         assert!(!on_link("fe80::1", 64, "fe80::2"));
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_reports_only_active_non_loopback_interface_addresses() {
+        let interfaces = active_addresses();
+        if std::env::var_os("AGENTS_PC_TEAM_TEST_LAN_REAL_ADAPTER").is_some() {
+            let expected: IpAddr = std::env::var("AGENTS_PC_TEAM_TEST_LAN_REAL_ADAPTER")
+                .unwrap()
+                .parse()
+                .unwrap();
+            assert!(
+                interfaces
+                    .iter()
+                    .any(|interface| interface.address == expected)
+            );
+        }
+        assert!(
+            interfaces
+                .iter()
+                .all(|interface| !interface.address.is_loopback())
+        );
+    }
+
     #[test]
     fn route_keeps_https_identity_and_original_http_authority_on_another_port() {
         let origin = Url::parse("https://team.example.test:8443").unwrap();
