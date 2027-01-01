@@ -5,17 +5,21 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::State;
 
+#[cfg(windows)]
+mod credential_store;
+
 type Reply<T> = Result<T, String>;
 
 #[derive(Clone)]
 struct Connection {
     endpoint: Url,
     token: String,
+    device: Device,
 }
 
 struct Coordination {
     client: Client,
-    connection: Mutex<Option<Connection>>,
+    connection: Mutex<Reply<Option<Connection>>>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -32,12 +36,27 @@ struct Pairing {
     token: String,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct Device {
     account_id: String,
     device_id: String,
     name: String,
+}
+
+#[derive(Serialize)]
+struct PairedDevice {
+    endpoint: String,
+    device: Device,
+}
+
+impl From<&Connection> for PairedDevice {
+    fn from(connection: &Connection) -> Self {
+        Self {
+            endpoint: connection.endpoint.origin().ascii_serialization(),
+            device: connection.device.clone(),
+        }
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -48,7 +67,7 @@ enum Mode {
 }
 
 fn coordination_origin(input: &str) -> Reply<Url> {
-    let invalid = || "请输入协调服务地址，例如 http://127.0.0.1:13091。".to_owned();
+    let invalid = || "请输入协调服务地址，例如 http://127.0.0.1:13090。".to_owned();
     let url = Url::parse(input.trim()).map_err(|_| invalid())?;
     if url.host().is_none()
         || !url.username().is_empty()
@@ -121,6 +140,8 @@ impl Coordination {
             .connection
             .lock()
             .map_err(|_| "无法读取配对状态。")?
+            .as_ref()
+            .map_err(Clone::clone)?
             .clone()
             .ok_or("请先配对此设备。")?;
         self.request(&session.endpoint, path, Some(&session.token), body)
@@ -144,12 +165,22 @@ async fn check_service(state: State<'_, Coordination>, endpoint: String) -> Repl
 }
 
 #[tauri::command]
+fn paired_device(state: State<'_, Coordination>) -> Reply<Option<PairedDevice>> {
+    let stored = state.connection.lock().map_err(|_| "无法读取配对状态。")?;
+    Ok(stored
+        .as_ref()
+        .map_err(Clone::clone)?
+        .as_ref()
+        .map(PairedDevice::from))
+}
+
+#[tauri::command]
 async fn pair_device(
     state: State<'_, Coordination>,
     endpoint: String,
     code: String,
     name: String,
-) -> Reply<Device> {
+) -> Reply<PairedDevice> {
     let endpoint = coordination_origin(&endpoint)?;
     let name = name.trim();
     if name.is_empty()
@@ -167,20 +198,32 @@ async fn pair_device(
             .await?,
     )
     .map_err(|_| "服务未返回完整的设备凭据。")?;
-    *state.connection.lock().map_err(|_| "无法保存配对状态。")? = Some(Connection {
+    if pairing.token.is_empty() || pairing.device_id.is_empty() || pairing.account_id.is_empty() {
+        return Err("服务未返回完整的设备凭据。".to_owned());
+    }
+    let connection = Connection {
         endpoint,
         token: pairing.token,
-    });
-    Ok(Device {
-        account_id: pairing.account_id,
-        device_id: pairing.device_id,
-        name: name.to_owned(),
-    })
+        device: Device {
+            account_id: pairing.account_id,
+            device_id: pairing.device_id,
+            name: name.to_owned(),
+        },
+    };
+    let paired = PairedDevice::from(&connection);
+    let mut stored = state.connection.lock().map_err(|_| "无法保存配对状态。")?;
+    #[cfg(windows)]
+    credential_store::save(credential_store::TARGET, &connection)?;
+    *stored = Ok(Some(connection));
+    Ok(paired)
 }
 
 #[tauri::command]
-async fn disconnect(state: State<'_, Coordination>) -> Reply<()> {
-    *state.connection.lock().map_err(|_| "无法清除配对状态。")? = None;
+fn disconnect(state: State<'_, Coordination>) -> Reply<()> {
+    let mut stored = state.connection.lock().map_err(|_| "无法清除配对状态。")?;
+    #[cfg(windows)]
+    credential_store::delete(credential_store::TARGET)?;
+    *stored = Ok(None);
     Ok(())
 }
 
@@ -266,13 +309,19 @@ pub fn run() {
         .timeout(Duration::from_secs(8))
         .build()
         .expect("could not initialize coordination HTTP client");
+    #[cfg(windows)]
+    let connection = credential_store::load(credential_store::TARGET);
+    #[cfg(not(windows))]
+    let connection = Ok(None);
+
     tauri::Builder::default()
         .manage(Coordination {
             client,
-            connection: Mutex::new(None),
+            connection: Mutex::new(connection),
         })
         .invoke_handler(tauri::generate_handler![
             check_service,
+            paired_device,
             pair_device,
             disconnect,
             heartbeat,

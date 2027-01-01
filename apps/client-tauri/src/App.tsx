@@ -19,6 +19,11 @@ interface Device {
   name: string;
 }
 
+interface PairedDevice {
+  endpoint: string;
+  device: Device;
+}
+
 interface Clarification {
   clarification_id: string;
   question: string;
@@ -180,13 +185,15 @@ function ChatMessage({ speaker, label, children }: { speaker: "team" | "user"; l
 
 function App() {
   const [page, setPage] = useState<Page>("chat");
-  const [endpoint, setEndpoint] = useState("http://127.0.0.1:13091");
+  const [endpoint, setEndpoint] = useState("http://127.0.0.1:13090");
   const [pairedEndpoint, setPairedEndpoint] = useState("");
   const [device, setDevice] = useState<Device>();
   const [service, setService] = useState<Service>();
   const [name, setName] = useState("");
   const [code, setCode] = useState("");
   const [connectionBusy, setConnectionBusy] = useState(false);
+  const [restoringPairing, setRestoringPairing] = useState(true);
+  const [savedPairingError, setSavedPairingError] = useState(false);
   const [connectionError, setConnectionError] = useState("");
   const [mode, setMode] = useState<Mode>("captain");
   const [draft, setDraft] = useState("");
@@ -229,7 +236,7 @@ function App() {
   }
 
   async function checkConnection() {
-    if (!endpoint.trim() || connectionBusy) return;
+    if (!endpoint.trim() || connectionBusy || restoringPairing) return;
     setConnectionBusy(true);
     setConnectionError("");
     setService(undefined);
@@ -265,15 +272,18 @@ function App() {
 
   async function pair(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (connectionBusy || sendInFlight.current) return;
+    if (connectionBusy || restoringPairing || sendInFlight.current) return;
     const target = endpoint.trim();
     setConnectionBusy(true);
     setConnectionError("");
     try {
-      const paired = await invoke<Device>("pair_device", { endpoint: target, code: code.trim(), name: name.trim() });
+      const paired = await invoke<PairedDevice>("pair_device", { endpoint: target, code: code.trim(), name: name.trim() });
       resetWorkspace();
-      setDevice(paired);
-      setPairedEndpoint(target);
+      setDevice(paired.device);
+      setPairedEndpoint(paired.endpoint);
+      setEndpoint(paired.endpoint);
+      setName(paired.device.name);
+      setSavedPairingError(false);
       setCode("");
       setPage("chat");
     } catch (error) {
@@ -284,7 +294,7 @@ function App() {
   }
 
   async function disconnect() {
-    if (connectionBusy || sendInFlight.current) return;
+    if (connectionBusy || restoringPairing || sendInFlight.current) return;
     setConnectionBusy(true);
     setConnectionError("");
     try {
@@ -293,6 +303,7 @@ function App() {
       setDevice(undefined);
       setPairedEndpoint("");
       setCode("");
+      setSavedPairingError(false);
     } catch (error) {
       setConnectionError(messageForError(error));
     } finally {
@@ -406,6 +417,29 @@ function App() {
   }, [device]);
 
   useEffect(() => {
+    let active = true;
+    async function restorePairing() {
+      try {
+        const paired = await invoke<PairedDevice | null>("paired_device");
+        if (!active || !paired) return;
+        setDevice(paired.device);
+        setPairedEndpoint(paired.endpoint);
+        setEndpoint(paired.endpoint);
+        setName(paired.device.name);
+      } catch (error) {
+        if (!active) return;
+        setSavedPairingError(true);
+        setConnectionError(messageForError(error));
+        setPage("connection");
+      } finally {
+        if (active) setRestoringPairing(false);
+      }
+    }
+    void restorePairing();
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
     void refresh(page);
     if (page !== "chat" || !device) return;
     const timer = window.setInterval(() => { void refresh("chat", true); }, 8000);
@@ -511,7 +545,7 @@ function App() {
         </nav>
         <button className="device-card" type="button" onClick={() => navigate("connection")} aria-label="设备连接设置">
           <span className={`status-dot ${device ? "online" : ""}`} />
-          <span><strong>{device ? device.name : "设备未配对"}</strong>
+          <span><strong>{device ? device.name : restoringPairing ? "正在恢复配对" : "设备未配对"}</strong>
             <small>{device ? (pairedEndpoint || "已配对") : "连接协调服务"}</small></span>
         </button>
       </aside>
@@ -536,34 +570,36 @@ function App() {
               <label htmlFor="endpoint">服务地址</label>
               <div className="endpoint-row">
                 <input id="endpoint" type="url" value={endpoint} onChange={(event) => changeEndpoint(event.currentTarget.value)}
-                  placeholder="https://team.example.com" required disabled={connectionBusy} />
+                  placeholder="https://team.example.com" required disabled={connectionBusy || restoringPairing} />
                 <button type="button" className="secondary" onClick={() => void checkConnection()}
-                  disabled={connectionBusy || !endpoint.trim()}>检查连接</button>
+                  disabled={connectionBusy || restoringPairing || !endpoint.trim()}>检查连接</button>
               </div>
               {service && <p className="success" role="status">
                 <Icon name="check" /> 服务可用{service.version ? ` · ${service.version}` : ""}
               </p>}
               <label htmlFor="device-name">设备名称</label>
               <input id="device-name" value={name} onChange={(event) => setName(event.currentTarget.value)}
-                placeholder="例如：工作电脑" maxLength={120} required disabled={connectionBusy} />
+                placeholder="例如：工作电脑" maxLength={120} required disabled={connectionBusy || restoringPairing} />
               <label htmlFor="pairing-code">一次性配对码</label>
               <input id="pairing-code" type="password" value={code} onChange={(event) => setCode(event.currentTarget.value)}
-                autoComplete="one-time-code" maxLength={128} required disabled={connectionBusy} />
+                autoComplete="one-time-code" maxLength={128} required disabled={connectionBusy || restoringPairing} />
               {connectionError && <p className="notice" role="alert">{connectionError}</p>}
               <div className="connection-actions">
                 <button className="primary" type="submit"
-                  disabled={connectionBusy || sendBusy || !endpoint.trim() || !name.trim() || !code.trim()}>
+                  disabled={connectionBusy || restoringPairing || sendBusy || !endpoint.trim() || !name.trim() || !code.trim()}>
                   {device ? "重新配对" : "配对设备"}
                 </button>
-                {device && <button className="secondary" type="button" onClick={() => void disconnect()}
-                  disabled={connectionBusy || sendBusy}>断开连接</button>}
+                {(device || savedPairingError) && <button className="secondary" type="button" onClick={() => void disconnect()}
+                  disabled={connectionBusy || restoringPairing || sendBusy}>{device ? "断开连接" : "清除保存的配对"}</button>}
               </div>
             </form>
           </div>}
 
-        {page !== "connection" && !device && <EmptyState icon={page} title="先配对设备">
-          <p>连接协调服务后，就可以提交需求和查看团队。</p>
-          <button className="primary" type="button" onClick={() => navigate("connection")}>连接设置 <Icon name="arrow" /></button>
+        {page !== "connection" && !device && <EmptyState icon={page} title={restoringPairing ? "正在恢复配对" : "先配对设备"}>
+          {!restoringPairing && <>
+            <p>连接协调服务后，就可以提交需求和查看团队。</p>
+            <button className="primary" type="button" onClick={() => navigate("connection")}>连接设置 <Icon name="arrow" /></button>
+          </>}
         </EmptyState>}
 
         {page === "chat" && device &&
