@@ -53,8 +53,9 @@ internal class TeamApi(context: Context) {
         return TeamConnection(url.toString(), deviceId, token)
     }
 
+    // An empty heartbeat only refreshes the device's last-seen timestamp.
     suspend fun heartbeat(connection: TeamConnection) =
-        request(connection, "/devices/heartbeat", JSONObject())
+        request(connection, "/devices/heartbeat", JSONObject(), retryOnOrigin = true)
 
     suspend fun roster(connection: TeamConnection) =
         request(connection, "/team/roster")
@@ -92,6 +93,7 @@ internal class TeamApi(context: Context) {
         path: String,
         body: JSONObject? = null,
         query: Map<String, String> = emptyMap(),
+        retryOnOrigin: Boolean = body == null,
     ): JSONObject {
         val url = parseAddress(connection.address)
         val direct = lan.clientFor(
@@ -108,8 +110,7 @@ internal class TeamApi(context: Context) {
                     throw failure
                 }
                 lan.failed(direct)
-                // A local POST may have reached the server. Existing callers decide when to retry it.
-                if (body != null) throw failure
+                if (!retryOnOrigin) throw failure
             }
         }
         return send(url, path, connection.token, body, query)
