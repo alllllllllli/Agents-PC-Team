@@ -12,13 +12,30 @@ Record the revision and SHA-256 of each package, the Windows and Android version
 
 Record physical runs separately from service tests that use a simulated Android device or a loopback endpoint.
 
-### S5 Android 12L loopback result
+### S5 Android 12L HTTP loopback result
 
 The Eta ARM64 debug APK built from `61d2135` (SHA-256 `cade0dac3a5066dde539be8a3267b6342aa732d2089c2eb5b1dcca6bdde33785`) installed on a physical S5/H7000 running Android 12L (API 32). Eta's original chat and settings opened. The phone connected to the isolated Bun service over HTTP through ADB reverse on a WideWired wireless debugging connection. After a force-stop and cold launch, the service recorded a new heartbeat for the same device ID, and Eta still displayed the Windows test index entry.
 
 Eta submitted a captain-mode arithmetic request. An independently paired Windows worker used the project's worker flow with a local arithmetic executor, submitted `72` as evidence, and passed review. The owner used the API to dispatch, accept, and relay the result. Eta displayed the completed request and `The result is 72.`.
 
-This run covered a synthetic Windows index published over the service API. Physical acceptance of the Windows Tauri owner UI, synchronization of genuine sessions in both directions, and a shared trusted HTTPS endpoint are still pending.
+This run covered a synthetic Windows index published over the service API.
+
+### S5 Android 12L HTTPS loopback result
+
+| Package | Revision | SHA-256 |
+| --- | --- | --- |
+| Windows Tauri x64 installer | `470d6f8` | `5497685aa32a4c4ff4f4dc5650d33518ca46c362b2b44dbffea0fca40d185cca` |
+| Eta ARM64 TLS diagnostic APK | `7f1916c` | `ab59d52cff798c8a8c3ecd1cf0781cb3b2050b0aed0214d5ca3d14668dda27f3` |
+
+On Windows 10 22H2 and a physical S5/H7000 running Android 12L (API 32), Tauri and Eta paired with the same isolated Bun coordination service. Both clients trusted the test CA. Tauri connected to the loopback HTTPS listener directly, and Eta reached it through ADB reverse over WideWired wireless debugging.
+
+Eta submitted a captain-mode arithmetic request. The Windows owner dispatched it from Tauri to a separately paired Windows worker. The worker ran Codex, exited successfully, and submitted `72` as evidence. The owner accepted the evidence and relayed the result from Tauri. The S5 request showed `已完成` and `The verified result is 72.`.
+
+The Eta app created a test chat through its normal chat screen and published its index to Bun. The `91e1654` ARM64 diagnostic APK (SHA-256 `02af82d0828fbbb5608bc1753132789d9a659c880186ed6faa675f7e63a15863`) installed over `7f1916c` on the same phone. After the update and a subsequent force-stop and cold launch, the account still showed the same Eta index. Repeated manual synchronizations reported zero updates. The service database contained one Eta record, one change, and one received batch. The first visit to the index page after updating showed one connection error. It did not recur on a subsequent cold launch and refresh, and its cause was not confirmed.
+
+A separate disconnect test verified that the updated Eta client recovered from a dropped read and replayed a previously accepted upload after a lost response without creating another record.
+
+Direct LAN, public-tunnel access, and bidirectional synchronization of genuine Windows and Eta session indexes remain to be verified.
 
 ## Earlier Qt Android builds
 
