@@ -69,6 +69,12 @@ The application refreshed the roster through the configured endpoint when the Wi
 
 The unsigned Tauri NSIS installer was built from `b894434` (SHA-256 `416243262ea1595f1df9ed4d08fd91607ddf146661f2527741370318913e8b39`). The native HTTPS regression test verified read fallback after a gateway or malformed response, preservation of authorization errors, and a single attempt for writes. On Windows 10, the installer registered the x64 app on the F drive and launched a window with a separate WebView2 profile. Silent uninstall in update mode removed the test files and registration. The original installation files and registry entries matched their checkpoints. Earlier Tauri installers were used for the Windows and S5 acceptance runs above.
 
+The unsigned installer from `667a1b9` (SHA-256 `0c1b4cdac69a92d7cdeaaa461ac2447b205e2ef8960de1fa7e4939c5be8558cc`) passed the same Windows 10 install, launch, and uninstall check. The installed setup assistant showed the SakuraFrp instructions for Eta. Pairing and session index checks ran separately against an isolated native test build.
+
+### Tauri owner workflow
+
+Native Windows tests exercised the owner customer view from `5879e89` and team management from `631af93` against separate Bun and Rust service instances. The team tests created a lead and a fixed member, showed a temporary child's parent, device, task and status, and revoked a peer and the current device. The customer tests asked for clarification, verified that an answer reached the owner, dispatched a two-device plan, and checked that accepting the first task unblocked the second. The owner sent the final reply after accepting both tasks. A separate cancellation retained the accepted evidence and stopped the pending task. The tests used isolated test credentials and multiple device identities on one Windows host. The test with two independent physical workers remains open.
+
 ### Android 12 ARM64 preview package
 
 The Eta APK from `214d633` (SHA-256 `230a102cc0e6ef9185da42a4840fd438d8b1be94d850df847969792487837d94`) has minimum API 31 and includes only ARM64 native libraries. It uses the existing Android debug signing certificate and contains no acceptance CA or test trust configuration. On the S5 running Android 12L, the APK installed over the previous preview, opened Eta and the Agents-PC Team settings, and read an existing Codex test index through its saved pairing.
