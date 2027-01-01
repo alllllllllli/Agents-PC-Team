@@ -12,6 +12,7 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.graphics.Rect
+import android.os.Build
 import android.os.SystemClock
 import android.view.Display
 import java.io.IOException
@@ -931,6 +932,10 @@ internal class RootShellDeviceController(
                 }
             }
             return ScreenCapture.failed(source = "virtual_display", code = "SCREENSHOT_UNAVAILABLE")
+        }
+        // 旧系统无法逐窗口排除 Eta 浮层和入口窗口，主屏观察继续使用无障碍节点。
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return ScreenCapture.failed(source = "accessibility", code = "SCREENSHOT_UNAVAILABLE")
         }
         val excludedPackages = screenshotExcludedPackages()
         // 优先逐窗口截图以排除 Eta 浮层。

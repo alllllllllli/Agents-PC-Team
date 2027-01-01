@@ -1,6 +1,7 @@
 package io.github.mangi.eta.ui.components
 
-import android.os.LocaleList
+import android.os.Build
+import androidx.activity.compose.LocalActivity
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
@@ -10,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.core.os.LocaleListCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -23,6 +25,7 @@ internal fun LanguagePreference(
     startAction: (@Composable () -> Unit)? = null,
 ) {
     val context = LocalContext.current
+    val activity = LocalActivity.current
     val configuration = LocalConfiguration.current
     val repository = remember(context.applicationContext) {
         LanguageSettingsRepository(context.applicationContext)
@@ -53,12 +56,16 @@ internal fun LanguagePreference(
         }
     }
     val selectedIndex = selectedLocale?.let { selected ->
-        locales.indexOfFirst { LocaleList.matchesLanguageAndScript(it, selected) } + 1
+        locales.indexOfFirst { LocaleListCompat.matchesLanguageAndScript(it, selected) } + 1
     } ?: 0
     val onSelect: (Int) -> Unit = { index ->
         if (index in labels.indices) {
-            repository.selectLocale(if (index == 0) null else locales[index - 1])
-            selectedLocale = repository.selectedLocale()
+            val locale = if (index == 0) null else locales[index - 1]
+            if (locale != selectedLocale) {
+                repository.selectLocale(locale)
+                selectedLocale = repository.selectedLocale()
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) activity?.recreate()
+            }
         }
     }
 

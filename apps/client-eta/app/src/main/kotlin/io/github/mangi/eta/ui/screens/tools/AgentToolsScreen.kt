@@ -48,6 +48,7 @@ import io.github.mangi.eta.ui.state.rememberDeviceCapabilities
 import io.github.mangi.eta.ui.components.PageBottomSpacer
 import io.github.mangi.eta.ui.components.PageScaffold
 import io.github.mangi.eta.ui.components.PreferenceGroupItem
+import io.github.mangi.eta.ui.components.rememberGlassTabBackdrop
 import io.github.mangi.eta.ui.layout.MaxPageContentWidth
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.model.AgentToolsAction
@@ -60,7 +61,6 @@ import top.yukonga.miuix.kmp.basic.MiuixScrollBehavior
 import top.yukonga.miuix.kmp.basic.SmallTitle
 import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
 import top.yukonga.miuix.kmp.glass.glassPress
@@ -138,7 +138,7 @@ fun AgentToolsScreen(
         scrollBehavior = scrollBehavior,
         isContentScrolled = isContentScrolled,
         topBarBottomContent = { backdrop ->
-            val fallbackBackdrop = rememberLayerBackdrop()
+            val fallbackBackdrop = rememberGlassTabBackdrop()
             Box(
                 modifier = Modifier.fillMaxWidth(),
                 contentAlignment = Alignment.Center,

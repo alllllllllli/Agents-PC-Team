@@ -60,6 +60,7 @@ import io.github.mangi.eta.ui.components.StatusError
 import io.github.mangi.eta.ui.components.StatusSuccess
 import io.github.mangi.eta.ui.components.currentGlassOverlayBackdrop
 import io.github.mangi.eta.ui.components.rememberDraftTextFieldState
+import io.github.mangi.eta.ui.components.rememberGlassTabBackdrop
 import io.github.mangi.eta.ui.layout.horizontalCutoutPadding
 import io.github.mangi.eta.ui.navigation.AppRoute
 import io.github.mangi.eta.ui.navigation.NewProviderType
@@ -75,7 +76,6 @@ import top.yukonga.miuix.kmp.basic.Text
 import top.yukonga.miuix.kmp.basic.TextButton
 import top.yukonga.miuix.kmp.basic.TextField
 import top.yukonga.miuix.kmp.basic.rememberTopAppBarState
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassDialog
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTopAppBarDefaults
@@ -194,7 +194,7 @@ internal fun ModelProviderDetailScreen(
         scrollBehavior = scrollBehavior,
         isContentScrolled = isContentScrolled,
         topBarBottomContent = { backdrop ->
-            val fallbackBackdrop = rememberLayerBackdrop()
+            val fallbackBackdrop = rememberGlassTabBackdrop()
             if (!isNew) {
                 GlassSegmentedTabRow(
                     tabs = tabs,

@@ -187,14 +187,15 @@ internal object ProjectInstructionLoader {
         val sb = StringBuilder()
         var truncated = false
         file.inputStream().use { raw ->
-            val bounded = raw.readNBytes(MAX_GUIDE_BYTES + 1)
-            val bytesToDecode = if (bounded.size > MAX_GUIDE_BYTES) {
-                truncated = true
-                bounded.copyOf(MAX_GUIDE_BYTES)
-            } else {
-                bounded
+            val buffer = ByteArray(MAX_GUIDE_BYTES + 1)
+            var byteCount = 0
+            while (byteCount < buffer.size) {
+                val read = raw.read(buffer, byteCount, buffer.size - byteCount)
+                if (read < 0) break
+                byteCount += read
             }
-            InputStreamReader(bytesToDecode.inputStream(), Charsets.UTF_8).use { reader ->
+            truncated = byteCount > MAX_GUIDE_BYTES
+            InputStreamReader(buffer.inputStream(0, minOf(byteCount, MAX_GUIDE_BYTES)), Charsets.UTF_8).use { reader ->
                 val buf = CharArray(2048)
                 while (sb.length < maxChars) {
                     val remaining = maxChars - sb.length

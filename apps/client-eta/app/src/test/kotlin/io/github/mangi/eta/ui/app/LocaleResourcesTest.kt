@@ -5,6 +5,7 @@ import android.content.res.Configuration
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import io.github.mangi.eta.data.provider.BuiltinProviders
+import io.github.mangi.eta.data.repository.LanguageSettingsRepository
 import java.util.Locale
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -23,6 +24,28 @@ class LocaleResourcesTest {
     @After
     fun tearDown() {
         AppStrings.resetForTest()
+    }
+
+    @Test
+    @Config(sdk = [31])
+    fun android12AppLanguagePersistsAndCanFollowSystemAgain() {
+        val repository = LanguageSettingsRepository(context)
+        assertEquals(listOf("en", "zh-Hans", "zh-Hant"), repository.supportedLocales.map(Locale::toLanguageTag))
+        val systemSettings = context.getString(R.string.route_settings)
+        val locale = Locale.forLanguageTag("zh-Hant")
+        AppStrings.init(context)
+
+        try {
+            repository.selectLocale(locale)
+            assertEquals(locale, LanguageSettingsRepository(context).selectedLocale())
+            assertEquals("設定", LanguageSettingsRepository.localizedContext(context).getString(R.string.route_settings))
+            assertEquals("設定", AppStrings.get(R.string.route_settings, "Settings"))
+        } finally {
+            repository.selectLocale(null)
+        }
+
+        assertEquals(null, LanguageSettingsRepository(context).selectedLocale())
+        assertEquals(systemSettings, AppStrings.get(R.string.route_settings, "Settings"))
     }
 
     @Test
