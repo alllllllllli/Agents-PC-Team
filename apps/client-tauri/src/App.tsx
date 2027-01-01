@@ -24,6 +24,11 @@ interface PairedDevice {
   device: Device;
 }
 
+interface PairingCode {
+  code: string;
+  expires_at: number;
+}
+
 interface Clarification {
   clarification_id: string;
   question: string;
@@ -180,6 +185,56 @@ function ChatMessage({ speaker, label, children }: { speaker: "team" | "user"; l
       <span className="message-label">{label}</span>
       <p>{children}</p>
     </div>
+  );
+}
+
+function PairingCodeForm({ endpoint, disabled }: { endpoint: string; disabled: boolean }) {
+  const [issuedCode, setIssuedCode] = useState<PairingCode>();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  async function issue(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (busy || disabled || !endpoint.trim()) return;
+    const form = event.currentTarget;
+    const ownerKey = String(new FormData(form).get("owner-key") ?? "").trim();
+    form.reset();
+    setError("");
+    setIssuedCode(undefined);
+    if (!ownerKey) {
+      setError("请输入当前服务的拥有者密钥。");
+      return;
+    }
+    setBusy(true);
+    try {
+      setIssuedCode(await invoke<PairingCode>("issue_pairing_code", { endpoint, ownerKey }));
+    } catch (error) {
+      setError(messageForError(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="connection-card" autoComplete="off" onSubmit={issue}>
+      <div>
+        <h2>为设备生成配对码</h2>
+        <p>填入协调服务启动窗口显示的拥有者密钥，将生成的配对码输入要连接的设备。</p>
+      </div>
+      <label htmlFor="owner-key">拥有者密钥</label>
+      <input id="owner-key" name="owner-key" type="password" autoComplete="off"
+        spellCheck={false} required disabled={busy || disabled || !endpoint.trim()} />
+      {error && <p className="notice" role="alert">{error}</p>}
+      <div className="connection-actions">
+        <button className="secondary" type="submit" disabled={busy || disabled || !endpoint.trim()}>
+          {busy ? "正在生成" : "生成配对码"}
+        </button>
+      </div>
+      {issuedCode && <div className="pairing-code-result" role="status">
+        <code>{issuedCode.code}</code>
+        <p>有效期至 {timestamp(issuedCode.expires_at)}，仅可使用一次。</p>
+      </div>}
+    </form>
   );
 }
 
@@ -593,6 +648,7 @@ function App() {
                   disabled={connectionBusy || restoringPairing || sendBusy}>{device ? "断开连接" : "清除保存的配对"}</button>}
               </div>
             </form>
+            <PairingCodeForm key={endpoint} endpoint={endpoint} disabled={connectionBusy || restoringPairing} />
           </div>}
 
         {page !== "connection" && !device && <EmptyState icon={page} title={restoringPairing ? "正在恢复配对" : "先配对设备"}>

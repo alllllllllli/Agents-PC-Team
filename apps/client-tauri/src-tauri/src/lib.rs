@@ -1,6 +1,6 @@
 use std::{net::IpAddr, sync::Mutex, time::Duration};
 
-use reqwest::{Client, Url, redirect::Policy};
+use reqwest::{Client, Url, header::HeaderValue, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::State;
@@ -34,6 +34,18 @@ struct Pairing {
     account_id: String,
     device_id: String,
     token: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct PairingCode {
+    code: String,
+    expires_at: u64,
+}
+
+enum Authorization<'a> {
+    None,
+    Device(&'a str),
+    Owner(&'a str),
 }
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -95,18 +107,27 @@ impl Coordination {
         &self,
         origin: &Url,
         path: &str,
-        token: Option<&str>,
+        authorization: Authorization<'_>,
         body: Option<Value>,
     ) -> Reply<Value> {
         let endpoint = origin.join(path).expect("static coordination path");
-        let mut request = if let Some(body) = body {
+        let request = if let Some(body) = body {
             self.client.post(endpoint).json(&body)
         } else {
             self.client.get(endpoint)
         };
-        if let Some(token) = token {
-            request = request.header("x-team-device-token", token);
-        }
+        let credential = match authorization {
+            Authorization::None => None,
+            Authorization::Device(token) => Some(("x-team-device-token", token)),
+            Authorization::Owner(token) => Some(("x-team-token", token)),
+        };
+        let request = if let Some((header, token)) = credential {
+            let mut value = HeaderValue::from_str(token).map_err(|_| "凭据格式无效。")?;
+            value.set_sensitive(true);
+            request.header(header, value)
+        } else {
+            request
+        };
         let mut response = request
             .send()
             .await
@@ -144,14 +165,21 @@ impl Coordination {
             .map_err(Clone::clone)?
             .clone()
             .ok_or("请先配对此设备。")?;
-        self.request(&session.endpoint, path, Some(&session.token), body)
-            .await
+        self.request(
+            &session.endpoint,
+            path,
+            Authorization::Device(&session.token),
+            body,
+        )
+        .await
     }
 
     async fn health(&self, origin: &Url) -> Reply<Health> {
-        let health: Health =
-            serde_json::from_value(self.request(origin, "/health", None, None).await?)
-                .map_err(|_| "该地址未返回 Agents-PC Team 服务信息。")?;
+        let health: Health = serde_json::from_value(
+            self.request(origin, "/health", Authorization::None, None)
+                .await?,
+        )
+        .map_err(|_| "该地址未返回 Agents-PC Team 服务信息。")?;
         if health.service != "Agents-PC Team coordination" {
             return Err("该地址未运行 Agents-PC Team 协调服务。".to_owned());
         }
@@ -175,6 +203,35 @@ fn paired_device(state: State<'_, Coordination>) -> Reply<Option<PairedDevice>> 
 }
 
 #[tauri::command]
+async fn issue_pairing_code(
+    state: State<'_, Coordination>,
+    endpoint: String,
+    owner_key: String,
+) -> Reply<PairingCode> {
+    let endpoint = coordination_origin(&endpoint)?;
+    let owner_key = owner_key.trim();
+    if owner_key.is_empty() {
+        return Err("请输入当前服务的拥有者密钥。".to_owned());
+    }
+    state.health(&endpoint).await?;
+    let response = state
+        .request(
+            &endpoint,
+            "/devices/pair-code",
+            Authorization::Owner(owner_key),
+            Some(json!({})),
+        )
+        .await?;
+    let invalid = "服务未返回有效的配对码。";
+    let issued: PairingCode = serde_json::from_value(response).map_err(|_| invalid)?;
+    const MAX_JS_DATE_MS: u64 = 8_640_000_000_000_000;
+    if issued.code.trim().is_empty() || !(1..=MAX_JS_DATE_MS).contains(&issued.expires_at) {
+        return Err(invalid.to_owned());
+    }
+    Ok(issued)
+}
+
+#[tauri::command]
 async fn pair_device(
     state: State<'_, Coordination>,
     endpoint: String,
@@ -194,7 +251,7 @@ async fn pair_device(
     let body = json!({"name": name, "code": code.trim(), "platform": "windows"});
     let pairing: Pairing = serde_json::from_value(
         state
-            .request(&endpoint, "/devices/pair", None, Some(body))
+            .request(&endpoint, "/devices/pair", Authorization::None, Some(body))
             .await?,
     )
     .map_err(|_| "服务未返回完整的设备凭据。")?;
@@ -322,6 +379,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             check_service,
             paired_device,
+            issue_pairing_code,
             pair_device,
             disconnect,
             heartbeat,

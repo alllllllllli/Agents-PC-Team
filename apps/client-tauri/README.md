@@ -17,8 +17,8 @@ Find the installer under `src-tauri/target/release/bundle/nsis/` or under your `
 ## Connect and pair
 
 1. Start the coordination service. The default launcher `start-coordination.cmd` uses `http://127.0.0.1:13090`. The local Rust preview uses `http://127.0.0.1:13091`.
-2. In the Qt client, use **团队 → 生成配对码…** with the service address and its current owner key to generate a one-time code.
-3. In the Tauri client, open **连接设置**. Enter the service address, a device name, and the code, then select **配对设备**. Use a trusted HTTPS address for a remote service.
+2. In the Tauri client, open **连接设置** and enter the service address. In **为设备生成配对码**, enter the owner key shown when that service started and select **生成配对码**. The code is valid for ten minutes and one pairing. The owner key is cleared from the form on submission.
+3. Enter the code in **配对此设备** with the Windows device name, or open **Settings → Agents-PC Team** in Eta and pair with the same coordination service. Use a trusted HTTPS address reachable from the device you are pairing.
 
 Windows Credential Manager saves the pairing for your Windows account. Reopening the app restores the same device identity. Choose **连接设置 → 断开连接** to clear this client's saved pairing. To revoke the device on the service, use **团队 → 撤销设备配对…** in the Qt client. Pair again with a fresh code after disconnecting or revoking the device.
 
