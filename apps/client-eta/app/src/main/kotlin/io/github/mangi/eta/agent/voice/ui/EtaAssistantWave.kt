@@ -5,6 +5,8 @@ import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.RuntimeShader
 import android.graphics.Shader
+import android.os.Build
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -43,6 +45,8 @@ internal fun EtaAssistantWave(
     level: () -> Float,
     modifier: Modifier = Modifier,
 ) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
+
     val context = LocalContext.current
     val currentLevel by rememberUpdatedState(level)
     val effect by produceState<EtaWaveEffect?>(null) {
@@ -122,7 +126,8 @@ internal fun EtaAssistantWave(
 }
 
 /** 只播放打包资源中的数值轨道，不执行资源里的脚本。 */
-internal class EtaWaveEffect(context: Context) {
+@RequiresApi(Build.VERSION_CODES.TIRAMISU)
+private class EtaWaveEffect(context: Context) {
     private val data = context.assets.open("assistant/wave.json").bufferedReader().use { JSONObject(it.readText()) }
     private val shader = RuntimeShader(context.assets.open("assistant/wave.agsl").bufferedReader().use { it.readText() })
     val brush = ShaderBrush(shader)

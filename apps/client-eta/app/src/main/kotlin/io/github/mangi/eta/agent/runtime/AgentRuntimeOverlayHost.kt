@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.hardware.display.DisplayManager
+import android.os.Build
 import android.os.Handler
 import android.provider.Settings
 import android.view.Display
@@ -732,6 +733,7 @@ internal class AgentRuntimeOverlayHost(
     }
 
     private fun registerCapsuleBack(view: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         unregisterCapsuleBack()
         val dispatcher = view.findOnBackInvokedDispatcher() ?: return
         val callback = OnBackInvokedCallback { collapseCapsule() }
@@ -740,6 +742,7 @@ internal class AgentRuntimeOverlayHost(
     }
 
     private fun unregisterCapsuleBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val (dispatcher, callback) = capsuleBack ?: return
         capsuleBack = null
         try {
@@ -750,6 +753,7 @@ internal class AgentRuntimeOverlayHost(
     }
 
     private fun registerResultCardBack(view: View) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         unregisterResultCardBack()
         val dispatcher = view.findOnBackInvokedDispatcher() ?: run {
             AndroidAgentLogger.warn("Agent runtime result card back dispatcher unavailable")
@@ -762,6 +766,7 @@ internal class AgentRuntimeOverlayHost(
     }
 
     private fun unregisterResultCardBack() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return
         val (dispatcher, callback) = resultCardBack ?: return
         resultCardBack = null
         try {

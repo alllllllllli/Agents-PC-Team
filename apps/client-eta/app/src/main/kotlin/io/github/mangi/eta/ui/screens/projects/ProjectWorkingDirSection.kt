@@ -55,11 +55,11 @@ import io.github.mangi.eta.ui.components.ChoiceChip
 import io.github.mangi.eta.ui.components.DirectoryBrowserDialog
 import io.github.mangi.eta.ui.components.DirectoryShortcut
 import io.github.mangi.eta.ui.components.EtaMonospace
+import io.github.mangi.eta.ui.components.rememberGlassTabBackdrop
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import top.yukonga.miuix.kmp.basic.Icon
 import top.yukonga.miuix.kmp.basic.Text
-import top.yukonga.miuix.kmp.blur.rememberLayerBackdrop
 import top.yukonga.miuix.kmp.glass.GlassSegmentedTabRow
 import top.yukonga.miuix.kmp.glass.GlassTextField
 import top.yukonga.miuix.kmp.icon.MiuixIcons
@@ -175,7 +175,7 @@ internal fun ProjectWorkingDirSection(
         val linuxTabLabel = stringResource(R.string.project_working_dir_linux)
         val androidTabLabel = stringResource(R.string.project_working_dir_android)
         val modeTabs = remember(linuxTabLabel, androidTabLabel) { listOf(linuxTabLabel, androidTabLabel) }
-        val modeTabBackdrop = rememberLayerBackdrop()
+        val modeTabBackdrop = rememberGlassTabBackdrop()
         GlassSegmentedTabRow(
             tabs = modeTabs,
             selectedIndex = if (choice == WorkingDirChoice.Android) 1 else 0,

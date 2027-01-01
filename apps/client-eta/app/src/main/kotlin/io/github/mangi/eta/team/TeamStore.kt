@@ -93,7 +93,16 @@ internal class TeamStore(context: Context) {
         check(!file.baseFile.exists() && !backupFile.exists() && !File(file.baseFile.path + ".new").exists())
     }
 
-    private fun readPayload(): ByteArray = file.openRead().use { it.readNBytes(MAX_BYTES + 1) }
+    private fun readPayload(): ByteArray = file.openRead().use { stream ->
+        val payload = ByteArray(MAX_BYTES + 1)
+        var size = 0
+        while (size < payload.size) {
+            val count = stream.read(payload, size, payload.size - size)
+            if (count < 0) break
+            size += count
+        }
+        payload.copyOf(size)
+    }
 
     private fun secretKey(create: Boolean): SecretKey {
         val keyStore = KeyStore.getInstance(KEYSTORE).apply { load(null) }

@@ -9,6 +9,7 @@ import android.graphics.Paint
 import android.graphics.Point
 import android.graphics.Rect
 import android.graphics.RectF
+import android.os.Build
 import android.os.Looper
 import android.os.SystemClock
 import android.view.WindowManager
@@ -87,7 +88,7 @@ internal class AccessibilityScreenshotCapturer(
                 runCatching { onWindowsSubmitted?.invoke() }
             }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || Looper.myLooper() == Looper.getMainLooper()) {
             return AgentAccessibilityService.ScreenshotCaptureResult.unavailable().also { signalWindowsSubmitted() }
         }
         val startedAt = SystemClock.elapsedRealtime()
