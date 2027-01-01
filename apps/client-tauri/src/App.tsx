@@ -1,6 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
+import { OwnerDesk } from "./OwnerDesk";
 import "./App.css";
 
 type Page = "chat" | "team" | "sessions" | "connection";
@@ -240,6 +241,7 @@ function PairingCodeForm({ endpoint, disabled }: { endpoint: string; disabled: b
 
 function App() {
   const [page, setPage] = useState<Page>("chat");
+  const [ownerDeskOpen, setOwnerDeskOpen] = useState(false);
   const [endpoint, setEndpoint] = useState("http://127.0.0.1:13090");
   const [pairedEndpoint, setPairedEndpoint] = useState("");
   const [device, setDevice] = useState<Device>();
@@ -306,6 +308,7 @@ function App() {
 
   function resetWorkspace() {
     accountGeneration.current += 1;
+    setOwnerDeskOpen(false);
     pendingRequest.current = undefined;
     olderReadInFlight.current = null;
     pagingStarted.current = false;
@@ -524,6 +527,7 @@ function App() {
   function navigate(target: Page) {
     if (page === target) return;
     setPage(target);
+    setOwnerDeskOpen(false);
   }
 
   function selectRequest(id: string) {
@@ -608,12 +612,19 @@ function App() {
       <main className="content">
         <header className="topbar">
           <h1>{navigation.find(({ id }) => id === page)?.label}</h1>
-          {device && page !== "connection" &&
-            <button className="text-button" type="button" onClick={() => void refresh(page)} disabled={readBusy}>
-              <Icon name="refresh" /><span>{readBusy ? "刷新中" : "刷新"}</span>
-            </button>}
+          <div className="owner-actions">
+            {device && page === "chat" &&
+              <button className="text-button" type="button" aria-pressed={ownerDeskOpen}
+                onClick={() => setOwnerDeskOpen(!ownerDeskOpen)}>
+                {ownerDeskOpen ? "返回对话" : "处理需求"}
+              </button>}
+            {device && page !== "connection" && !ownerDeskOpen &&
+              <button className="text-button" type="button" onClick={() => void refresh(page)} disabled={readBusy}>
+                <Icon name="refresh" /><span>{readBusy ? "刷新中" : "刷新"}</span>
+              </button>}
+          </div>
         </header>
-        {readError && page !== "connection" && <p className="notice page-notice" role="alert">{readError}</p>}
+        {readError && page !== "connection" && !ownerDeskOpen && <p className="notice page-notice" role="alert">{readError}</p>}
 
         {page === "connection" &&
           <div className="page-content connection-page">
@@ -658,7 +669,10 @@ function App() {
           </>}
         </EmptyState>}
 
-        {page === "chat" && device &&
+        {page === "chat" && device && ownerDeskOpen &&
+          <OwnerDesk key={device.deviceId} deviceId={device.deviceId} endpoint={pairedEndpoint} formatError={messageForError} />}
+
+        {page === "chat" && device && !ownerDeskOpen &&
           <div className="chat-layout">
             <section className="history" aria-label="需求历史">
               <button className="secondary" type="button" disabled={sendBusy} onClick={() => { selectRequest(""); chatInput.current?.focus(); }}>

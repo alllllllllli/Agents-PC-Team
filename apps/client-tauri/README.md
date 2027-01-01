@@ -22,4 +22,12 @@ Find the installer under `src-tauri/target/release/bundle/nsis/` or under your `
 
 Windows Credential Manager saves the pairing for your Windows account. Reopening the app restores the same device identity. Choose **连接设置 → 断开连接** to clear this client's saved pairing. To revoke the device on the service, use **团队 → 撤销设备配对…** in the Qt client. Pair again with a fresh code after disconnecting or revoking the device.
 
-Use the existing Qt client for owner administration and Windows local session scanning. The Eta-based Android client is developed separately with Eta's Kotlin and Compose UI.
+## Handle a customer request
+
+After pairing, open **客服 → 处理需求** and enter the current owner key. The key stays in memory while this view is open. Choose **锁定** or leave the view to clear it.
+
+1. Open a request and review any previous clarification and its answer. Choose a paired fixed member and the runtime available on that member's device. Enter the task title and acceptance criteria, then select **派发任务**.
+2. When the worker submits evidence, select **刷新需求**. Review the evidence and select **通过验收** or **退回修改**. An optional note tells the worker what to change.
+3. Enter a reply in **给需求方的回复** and select **转达验收结果**. Paired devices can read the result in the original customer conversation.
+
+Use Qt to configure agents, ask a clarification, manage multi-task plans, and publish Windows local session indexes. The Eta-based Android client uses Eta's Kotlin and Compose UI.

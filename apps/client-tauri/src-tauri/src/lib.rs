@@ -7,6 +7,7 @@ use tauri::State;
 
 #[cfg(windows)]
 mod credential_store;
+mod owner_customer;
 
 type Reply<T> = Result<T, String>;
 
@@ -380,6 +381,7 @@ pub fn run() {
             check_service,
             paired_device,
             issue_pairing_code,
+            owner_customer::owner_customer,
             pair_device,
             disconnect,
             heartbeat,
