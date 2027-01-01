@@ -24,4 +24,6 @@ From `apps/client-eta`, run the Gradle wrapper.
 
 On Linux, run `./gradlew :app:assembleDebug --max-workers=2`. The APK appears under `app/build/outputs/apk/debug/`.
 
-The APK requires Android 14 (API 34) or later and includes `arm64-v8a` native libraries. An x86-64 emulator needs an Android image with ARM64 translation. The debug app installs under `io.github.mangi.eta.debug`.
+The Debug preview targets Android 12 (API 31) or later and installs under `io.github.mangi.eta.debug`. Release builds require Android 14 (API 34) or later. Both variants include `arm64-v8a` native libraries. An x86-64 emulator needs an Android image with ARM64 translation.
+
+Before promoting the Debug preview, run the [physical-device acceptance checks](../../../docs/acceptance.md) on Android 12 and verify Eta's terminal. Root, virtual displays, and LSPosed also need Android 12 device validation.
