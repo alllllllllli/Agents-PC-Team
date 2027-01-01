@@ -12,6 +12,14 @@ Record the revision and SHA-256 of each package, the Windows and Android version
 
 Record physical runs separately from service tests that use a simulated Android device or a loopback endpoint.
 
+### S5 Android 12L loopback result
+
+The Eta ARM64 debug APK built from `61d2135` (SHA-256 `cade0dac3a5066dde539be8a3267b6342aa732d2089c2eb5b1dcca6bdde33785`) installed on a physical S5/H7000 running Android 12L (API 32). Eta's original chat and settings opened. The phone connected to the isolated Bun service over HTTP through ADB reverse on a WideWired wireless debugging connection. After a force-stop and cold launch, the service recorded a new heartbeat for the same device ID, and Eta still displayed the Windows test index entry.
+
+Eta submitted a captain-mode arithmetic request. An independently paired Windows worker used the project's worker flow with a local arithmetic executor, submitted `72` as evidence, and passed review. The owner used the API to dispatch, accept, and relay the result. Eta displayed the completed request and `The result is 72.`.
+
+This run covered a synthetic Windows index published over the service API. Physical acceptance of the Windows Tauri owner UI, synchronization of genuine sessions in both directions, and a shared trusted HTTPS endpoint are still pending.
+
 ## Earlier Qt Android builds
 
 Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
