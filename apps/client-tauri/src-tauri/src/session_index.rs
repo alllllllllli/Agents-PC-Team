@@ -1,3 +1,5 @@
+use std::path::PathBuf;
+
 use serde::Serialize;
 use tauri::Manager;
 
@@ -22,10 +24,7 @@ pub(super) async fn sync_local_sessions(
         account_id: paired.device.account_id.clone(),
         device_id: paired.device.device_id.clone(),
     };
-    let directory = app
-        .path()
-        .app_local_data_dir()
-        .map_err(|_| JournalError::Storage)?;
+    let directory = journal_directory(&app)?;
     let mut journal =
         tauri::async_runtime::spawn_blocking(move || Journal::open(&directory, scope))
             .await
@@ -45,6 +44,49 @@ pub(super) async fn sync_local_sessions(
         complete_sources: scan.complete_sources.into_iter().collect(),
         incomplete_sources: scan.incomplete_sources.into_iter().collect(),
     })
+}
+
+fn journal_directory(app: &tauri::AppHandle) -> Result<PathBuf, JournalError> {
+    if let Ok(directory) = app.path().app_local_data_dir() {
+        return Ok(directory);
+    }
+    #[cfg(windows)]
+    if let Some(directory) = unverified_local_app_data() {
+        return Ok(directory.join(&app.config().identifier));
+    }
+    Err(JournalError::Storage)
+}
+
+#[cfg(windows)]
+fn unverified_local_app_data() -> Option<PathBuf> {
+    use std::{ffi::OsString, os::windows::ffi::OsStringExt, ptr, slice};
+    use windows_sys::Win32::{
+        Globalization::lstrlenW,
+        System::Com::CoTaskMemFree,
+        UI::Shell::{FOLDERID_LocalAppData, KF_FLAG_DONT_VERIFY, SHGetKnownFolderPath},
+    };
+
+    // Windows can supply the configured AppData path before it exists. Journal::open creates it.
+    let mut raw_path = ptr::null_mut();
+    // SAFETY: The call writes a task-allocator path pointer to raw_path. On success the path
+    // is NUL terminated and remains valid through the copy. Windows requires freeing it even on failure.
+    unsafe {
+        let status = SHGetKnownFolderPath(
+            &FOLDERID_LocalAppData,
+            KF_FLAG_DONT_VERIFY as u32,
+            ptr::null_mut(),
+            &mut raw_path,
+        );
+        let directory = if status == 0 && !raw_path.is_null() {
+            let length = lstrlenW(raw_path) as usize;
+            let path = OsString::from_wide(slice::from_raw_parts(raw_path, length));
+            Some(PathBuf::from(path))
+        } else {
+            None
+        };
+        CoTaskMemFree(raw_path.cast());
+        directory
+    }
 }
 
 async fn drain_pending(
