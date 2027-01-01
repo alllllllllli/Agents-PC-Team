@@ -25,6 +25,11 @@ qt_add_resources(agents_pc_team_client html_ui
     BASE web
     FILES web/index.html web/styles.css web/app.js
 )
+qt_add_resources(agents_pc_team_client branding
+    PREFIX "/branding"
+    BASE assets
+    FILES assets/app-icon.png
+)
 set_target_properties(agents_pc_team_client PROPERTIES AUTOMOC ON)
 
 target_compile_features(agents_pc_team_client PRIVATE cxx_std_20)
@@ -57,6 +62,8 @@ if(ANDROID)
     foreach(file IN LISTS android_package_files)
         configure_file("android/${file}" "${android_package_source}/${file}" COPYONLY)
     endforeach()
+    configure_file(assets/app-icon.png
+        "${android_package_source}/res/mipmap-nodpi/ic_launcher.png" COPYONLY)
     configure_file("${PROJECT_SOURCE_DIR}/LICENSE"
         "${android_package_source}/assets/licenses/Agents-PC-Team/LICENSE" COPYONLY)
     foreach(file IN ITEMS LGPL-3.0-only.txt GPL-3.0-only.txt NOTICE.md)
@@ -74,6 +81,7 @@ if(ANDROID)
     endif()
     set_target_properties(agents_pc_team_client PROPERTIES
         QT_ANDROID_PACKAGE_SOURCE_DIR "${android_package_source}"
+        QT_ANDROID_APP_ICON "@mipmap/ic_launcher"
         QT_ANDROID_EXTRA_LIBS "${android_openssl_dir}/libcrypto_3.so;${android_openssl_dir}/libssl_3.so")
     if(CMAKE_BUILD_TYPE STREQUAL "Release")
         set_target_properties(agents_pc_team_client PROPERTIES
@@ -84,6 +92,9 @@ if(ANDROID)
 endif()
 
 if(WIN32)
+    enable_language(RC)
+    target_sources(agents_pc_team_client PRIVATE assets/app-icon.rc)
+
     set(AGENTS_PC_TEAM_WEBVIEW2_SDK "" CACHE PATH "Extracted Microsoft.Web.WebView2 NuGet package")
     if(AGENTS_PC_TEAM_WEBVIEW2_SDK)
         set(webview2_root "${AGENTS_PC_TEAM_WEBVIEW2_SDK}")

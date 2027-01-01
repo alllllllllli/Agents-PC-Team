@@ -27,6 +27,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QHBoxLayout>
+#include <QIcon>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
@@ -2295,6 +2296,7 @@ private:
 int main(int argc, char* argv[]) {
     QApplication application(argc, argv);
     QCoreApplication::setOrganizationName("Agents-PC Team");
+    application.setWindowIcon(QIcon(":/branding/app-icon.png"));
     TeamClientWindow window;
     window.show();
     return application.exec();
