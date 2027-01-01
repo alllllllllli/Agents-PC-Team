@@ -47,7 +47,9 @@ The same loopback acceptance suite passed against Bun 1.5.0 and the Rust preview
 
 On the S5, the isolated `a7083a8` Android 12L ARM64 acceptance build paired with the Bun coordination service at its Windows WideWired HTTPS address. The app used the test CA for that address and enforced certificate validation. The service saw the S5's WideWired address as the TCP peer. The customer request returned HTTP 200, appeared as received in Eta, and remained visible after the app was restarted without another pairing operation. The member list and session index page also loaded over the direct address.
 
-The Windows owner workflow and bidirectional session index synchronization on this direct connection, automatic route selection and fallback, and public-tunnel access remain to be verified.
+Windows Tauri opened the same request from the owner queue and dispatched it to a separately paired Windows worker. The worker executed Codex and submitted `72`. The owner accepted the evidence and sent the result from Tauri. Eta displayed the request as completed over the same WideWired HTTPS connection.
+
+The Eta native chat screen created a session using an isolated test model endpoint. Eta published one session index, displayed that index under the S5 device, and reported zero updates on the next sync. Bidirectional index synchronization, automatic route selection and fallback, and public-tunnel access remain separate acceptance checks.
 
 ## Earlier Qt Android builds
 
