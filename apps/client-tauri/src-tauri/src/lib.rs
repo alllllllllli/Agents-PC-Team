@@ -1,4 +1,8 @@
-use std::{net::IpAddr, sync::Mutex, time::Duration};
+use std::{
+    net::IpAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use reqwest::{Client, Url, header::HeaderValue, redirect::Policy};
 use serde::{Deserialize, Serialize};
@@ -7,6 +11,7 @@ use tauri::State;
 
 #[cfg(windows)]
 mod credential_store;
+mod lan_route;
 mod owner_customer;
 mod session_index;
 mod session_journal;
@@ -19,6 +24,7 @@ struct Connection {
     endpoint: Url,
     token: String,
     device: Device,
+    lan: Arc<lan_route::LanRoute>,
 }
 
 struct Coordination {
@@ -31,6 +37,21 @@ struct Health {
     service: String,
     implementation: Option<String>,
     version: Option<String>,
+}
+
+enum RequestError {
+    Transport(&'static str),
+    Gateway(String),
+    Response(String),
+}
+
+impl From<RequestError> for String {
+    fn from(error: RequestError) -> Self {
+        match error {
+            RequestError::Transport(message) => message.to_owned(),
+            RequestError::Gateway(message) | RequestError::Response(message) => message,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -46,6 +67,7 @@ struct PairingCode {
     expires_at: u64,
 }
 
+#[derive(Clone, Copy)]
 enum Authorization<'a> {
     None,
     Device(&'a str),
@@ -114,11 +136,36 @@ impl Coordination {
         authorization: Authorization<'_>,
         body: Option<Value>,
     ) -> Reply<Value> {
+        Ok(Self::request_with(&self.client, origin, path, authorization, body, None).await?)
+    }
+
+    async fn request_with(
+        client: &Client,
+        origin: &Url,
+        path: &str,
+        authorization: Authorization<'_>,
+        body: Option<Value>,
+        host: Option<HeaderValue>,
+    ) -> Result<Value, RequestError> {
         let endpoint = origin.join(path).expect("static coordination path");
         let request = if let Some(body) = body {
-            self.client.post(endpoint).json(&body)
+            client.post(endpoint).json(&body)
         } else {
-            self.client.get(endpoint)
+            client.get(endpoint)
+        };
+        let direct = host.is_some();
+        let network_probe = path == "/network/local" || (path == "/health" && direct);
+        let request = if let Some(host) = host {
+            request.header(reqwest::header::HOST, host)
+        } else {
+            request
+        };
+        let request = if network_probe {
+            request
+                .header(reqwest::header::CACHE_CONTROL, "no-cache, no-store")
+                .timeout(Duration::from_millis(900))
+        } else {
+            request
         };
         let credential = match authorization {
             Authorization::None => None,
@@ -126,7 +173,8 @@ impl Coordination {
             Authorization::Owner(token) => Some(("x-team-token", token)),
         };
         let request = if let Some((header, token)) = credential {
-            let mut value = HeaderValue::from_str(token).map_err(|_| "凭据格式无效。")?;
+            let mut value = HeaderValue::from_str(token)
+                .map_err(|_| RequestError::Response("凭据格式无效。".to_owned()))?;
             value.set_sensitive(true);
             request.header(header, value)
         } else {
@@ -135,40 +183,101 @@ impl Coordination {
         let mut response = request
             .send()
             .await
-            .map_err(|_| "无法连接协调服务，请检查地址和连接。".to_owned())?;
+            .map_err(|_| RequestError::Transport("无法连接协调服务，请检查地址和连接。"))?;
         let status = response.status();
+        if direct && (status.is_server_error() || status.is_redirection()) {
+            return Err(RequestError::Gateway(format!(
+                "局域网协调服务不可用（HTTP {status}）。"
+            )));
+        }
         let mut bytes = Vec::new();
-        const MAX_RESPONSE: usize = 2 * 1024 * 1024;
+        let max_response = if network_probe {
+            32 * 1024
+        } else {
+            2 * 1024 * 1024
+        };
         while let Some(chunk) = response
             .chunk()
             .await
-            .map_err(|_| "读取服务响应失败。".to_owned())?
+            .map_err(|_| RequestError::Transport("读取服务响应失败。"))?
         {
-            if chunk.len() > MAX_RESPONSE - bytes.len() {
-                return Err("服务响应过长。".to_owned());
+            if chunk.len() > max_response - bytes.len() {
+                return Err(RequestError::Response("服务响应过长。".to_owned()));
             }
             bytes.extend_from_slice(&chunk);
         }
-        let result: Value = serde_json::from_slice(&bytes)
-            .map_err(|_| format!("协调服务返回了未知格式（HTTP {status}）。"))?;
+        let result: Value = serde_json::from_slice(&bytes).map_err(|_| {
+            RequestError::Response(format!("协调服务返回了未知格式（HTTP {status}）。"))
+        })?;
         if !status.is_success() || result["ok"].as_bool() != Some(true) {
-            return Err(result["error"]["message"]
-                .as_str()
-                .unwrap_or("协调服务拒绝了请求。")
-                .to_owned());
+            return Err(RequestError::Response(
+                result["error"]["message"]
+                    .as_str()
+                    .unwrap_or("协调服务拒绝了请求。")
+                    .to_owned(),
+            ));
         }
         Ok(result)
     }
 
     async fn paired_request(&self, path: &str, body: Option<Value>) -> Reply<Value> {
         let session = self.paired_connection()?;
-        self.request(
-            &session.endpoint,
-            path,
-            Authorization::Device(&session.token),
-            body,
-        )
-        .await
+        self.request_paired(&session, path, Authorization::Device(&session.token), body)
+            .await
+    }
+
+    async fn request_paired(
+        &self,
+        session: &Connection,
+        path: &str,
+        authorization: Authorization<'_>,
+        body: Option<Value>,
+    ) -> Reply<Value> {
+        let route = session.lan.select(self, session).await;
+        let (mut response, direct) = self
+            .request_selected(session, route, path, authorization, body)
+            .await?;
+        if path == "/team/roster"
+            && let Some(object) = response.as_object_mut()
+        {
+            let label = if direct {
+                "lan"
+            } else {
+                lan_route::saved_label(&session.endpoint)
+            };
+            object.insert("connection_route".to_owned(), json!(label));
+        }
+        Ok(response)
+    }
+
+    async fn request_selected(
+        &self,
+        session: &Connection,
+        route: Option<Arc<lan_route::LanTarget>>,
+        path: &str,
+        authorization: Authorization<'_>,
+        body: Option<Value>,
+    ) -> Reply<(Value, bool)> {
+        let write = body.is_some();
+        if let Some(route) = route {
+            match route.request(path, authorization, body).await {
+                Err(error @ (RequestError::Transport(_) | RequestError::Gateway(_))) => {
+                    session.lan.invalidate(&route);
+                    if write {
+                        return Err(error.into());
+                    }
+                    let response = self
+                        .request(&session.endpoint, path, authorization, None)
+                        .await?;
+                    return Ok((response, false));
+                }
+                response => return Ok((response?, true)),
+            }
+        }
+        let response = self
+            .request(&session.endpoint, path, authorization, body)
+            .await?;
+        Ok((response, false))
     }
 
     fn paired_connection(&self) -> Reply<Connection> {
@@ -273,6 +382,7 @@ async fn pair_device(
             device_id: pairing.device_id,
             name: name.to_owned(),
         },
+        lan: Default::default(),
     };
     let paired = PairedDevice::from(&connection);
     let mut stored = state.connection.lock().map_err(|_| "无法保存配对状态。")?;

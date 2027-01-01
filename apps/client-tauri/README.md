@@ -22,6 +22,16 @@ Find the installer under `src-tauri/target/release/bundle/nsis/` or under your `
 
 Windows Credential Manager saves the pairing for your Windows account. Reopening the app restores the same device identity. Choose **连接设置 → 断开连接** to clear this client's saved pairing. To revoke the device on the service, use **团队 → 撤销设备配对…** in the Qt client. Pair again with a fresh code after disconnecting or revoking the device.
 
+When the saved address uses an HTTPS hostname, the client checks for an advertised coordination address on an active local subnet. It switches after validating the TLS hostname and the coordination instance. **团队** shows the route used to load its roster. If the local route drops, reads can continue through the saved address. Check the latest service state before resubmitting a write that lost its connection. Session uploads resume from the same saved batch.
+
+### Verify the LAN transport
+
+From the same MSVC terminal, build the frontend with `npm run build`, then pass a temporary self-signed certificate and PEM key for `team.example.test` to the fixture. The certificate needs a DNS SAN of `team.example.test`. The fixture runs both listeners on loopback and trusts the certificate inside its own Rust test client.
+
+```powershell
+node tests/lan-route.mjs <certificate.pem> <key.pem>
+```
+
 ## Handle a customer request
 
 After pairing, open **客服 → 处理需求** and enter the current owner key. The key stays in memory while this view is open. Choose **锁定** or leave the view to clear it.

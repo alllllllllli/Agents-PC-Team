@@ -97,8 +97,8 @@ async fn drain_pending(
     let mut published = 0;
     while let Some(batch) = journal.pending()? {
         let response = client
-            .request(
-                &paired.endpoint,
+            .request_paired(
+                paired,
                 "/session-index/sync",
                 Authorization::Device(&paired.token),
                 Some(batch.request()?),

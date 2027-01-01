@@ -58,16 +58,10 @@ pub(crate) async fn owner_customer(
     owner_key: String,
     operation: OwnerAction,
 ) -> Reply<Value> {
-    let endpoint = {
-        let connection = state.connection.lock().map_err(|_| "无法读取配对状态。")?;
-        connection
-            .as_ref()
-            .map_err(Clone::clone)?
-            .as_ref()
-            .filter(|current| current.device.device_id == device_id)
-            .map(|current| current.endpoint.clone())
-            .ok_or("设备连接已变更，请重新打开需求处理。")?
-    };
+    let session = state.paired_connection()?;
+    if session.device.device_id != device_id {
+        return Err("设备连接已变更，请重新打开需求处理。".to_owned());
+    }
     let owner_key = owner_key.trim();
     if owner_key.is_empty() {
         return Err("请输入当前服务的拥有者密钥。".to_owned());
@@ -134,6 +128,6 @@ pub(crate) async fn owner_customer(
     };
 
     state
-        .request(&endpoint, &path, Authorization::Owner(owner_key), body)
+        .request_paired(&session, &path, Authorization::Owner(owner_key), body)
         .await
 }

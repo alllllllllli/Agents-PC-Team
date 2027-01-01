@@ -71,6 +71,7 @@ interface TeamAgent {
 interface Roster {
   devices: TeamDevice[];
   agents: TeamAgent[];
+  connection_route?: "lan" | "local" | "configured";
 }
 
 interface SessionRecord {
@@ -792,6 +793,9 @@ function App() {
 
         {page === "team" && device && <div className="page-content team-page">
           {roster && <>
+            {roster.connection_route && <p className="muted">{
+              { lan: "局域网直连", local: "本机连接", configured: "使用已配置的服务地址" }[roster.connection_route]
+            }</p>}
             <section>
               <h2>成员 <span>{roster.agents.length}</span></h2>
               {roster.agents.length ? <ul className="data-list">
