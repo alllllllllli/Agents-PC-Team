@@ -12,6 +12,36 @@ const dialog = document.getElementById("dialog");
 const dialogTitle = document.getElementById("dialog-title");
 const dialogBody = document.getElementById("dialog-body");
 const theme = document.getElementById("theme");
+const chatHistory = document.getElementById("customer-history");
+const chatThreads = document.getElementById("customer-threads");
+const chatControls = document.getElementById("customer-controls");
+const chatTitle = document.getElementById("customer-thread-title");
+const chatThreadMode = document.getElementById("customer-thread-mode");
+const chatTranscript = mounts[0];
+const chatStatus = document.getElementById("customer-status");
+const chatComposer = document.getElementById("customer-composer");
+const chatInput = document.getElementById("customer-message");
+const chatMode = document.getElementById("customer-mode");
+const chatModeControl = document.getElementById("customer-mode-control");
+const chatModeDescription = document.getElementById("customer-mode-description");
+const chatSend = document.getElementById("customer-send");
+const chatNew = document.getElementById("customer-new");
+const chatHistoryToggle = document.getElementById("customer-history-toggle");
+const teamModes = {
+  captain: {label: "队长模式", description: "队长派活，子代理只与队长沟通"},
+  swarm: {label: "蜂群模式", description: "子代理可以直接沟通和协作"}
+};
+const requestStatuses = {
+  received: "已收件",
+  needs_clarification: "等待补充信息",
+  in_progress: "处理中",
+  completed: "已收到结果",
+  canceled: "已取消"
+};
+const messageTime = new Intl.DateTimeFormat("zh-CN", {
+  month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"
+});
+const maxDateMillis = 8.64e15;
 
 let pageIndex = 0;
 let activeDialogId = null;
@@ -21,6 +51,14 @@ let dialogSnapshot = "";
 let composing = false;
 let ready = false;
 let stateTimer;
+let chatState;
+let activeChatId = null;
+let pendingChat = null;
+let chatSequence = 0;
+let chatActiveDraft = null;
+const chatDrafts = new Map();
+let chatRenderedThread;
+let chatRenderedTurns = "";
 
 const windowsBridge = window.chrome?.webview;
 const androidBridge = window.agentsPcTeamNative;
@@ -291,6 +329,209 @@ function renderContent(mount, content, settings = false) {
   updateChildren(mount, draft);
 }
 
+function threadTitle(thread) {
+  return thread.messages[0]?.text.trim().split(/\r?\n/, 1)[0] || "客服对话";
+}
+
+function historyOpen(open) {
+  chatHistory.parentElement.classList.toggle("history-open", open);
+  chatHistoryToggle.setAttribute("aria-expanded", String(open));
+}
+
+function renderChatHistory(requests, controls) {
+  const historyDraft = element("div");
+  for (const request of requests) {
+    const button = element("button", "chat-thread");
+    button.type = "button";
+    button.dataset.key = request.id;
+    button.dataset.chatId = request.id;
+    const title = threadTitle(request);
+    button.title = title;
+    if (activeChatId === request.id) button.setAttribute("aria-current", "true");
+    button.append(element("strong", "", title));
+    const historyDetail = [requestStatuses[request.status], teamModes[request.mode]?.label,
+      request.updatedAt > 0 && request.updatedAt <= maxDateMillis ? messageTime.format(request.updatedAt) : null].filter(Boolean).join(" · ");
+    if (historyDetail) button.append(element("small", "", historyDetail));
+    historyDraft.append(button);
+  }
+  updateChildren(chatThreads, historyDraft);
+  const controlsDraft = element("div");
+  for (const control of controls) {
+    const button = renderNode(control);
+    button.classList.add("button-quiet");
+    controlsDraft.append(button);
+  }
+  updateChildren(chatControls, controlsDraft);
+}
+
+function renderChatTranscript(request) {
+  const requestId = request?.id || null;
+  const changedThread = requestId !== chatRenderedThread;
+  const turns = JSON.stringify(request?.messages || []);
+  const changedTurns = turns !== chatRenderedTurns;
+  const nearEnd = chatTranscript.scrollHeight - chatTranscript.scrollTop - chatTranscript.clientHeight < 80;
+  const draft = element("div");
+  if (request) {
+    const messages = element("div", "chat-turns");
+    for (const [index, turn] of request.messages.entries()) {
+      const message = element("article", "chat-message");
+      message.dataset.key = "turn-" + index;
+      message.dataset.speaker = turn.role;
+      const author = element("p", "chat-message-author", turn.role === "user" ? "需求方" : "客服");
+      if (turn.at > 0 && turn.at <= maxDateMillis) {
+        const time = element("time", "", messageTime.format(turn.at));
+        time.dateTime = new Date(turn.at).toISOString();
+        author.append(time);
+      }
+      message.append(author);
+      message.append(element("p", "chat-message-body", turn.text));
+      messages.append(message);
+    }
+    if (request.status || request.progress) {
+      const progress = element("p", "chat-progress cardTitle",
+        [requestStatuses[request.status], request.progress].filter(Boolean).join(" · "));
+      progress.dataset.key = "progress";
+      progress.dataset.status = request.status;
+      messages.append(progress);
+    }
+    if (request.actions.length) {
+      const tools = element("div", "actions chat-thread-actions");
+      tools.dataset.key = "actions";
+      appendNodes(tools, request.actions, false);
+      messages.append(tools);
+    }
+    draft.append(messages);
+  } else {
+    const empty = element("div", "chat-empty");
+    empty.append(element("h3", "", chatState.controls.owner ? "暂无待处理对话" : "你想让团队做什么？"));
+    draft.append(empty);
+  }
+  updateChildren(chatTranscript, draft);
+  chatTranscript.dataset.loadingLabel = "";
+  if (changedThread || (changedTurns && nearEnd)) chatTranscript.scrollTop = chatTranscript.scrollHeight;
+  chatRenderedThread = requestId;
+  chatRenderedTurns = turns;
+}
+
+function showChatMode() {
+  chatModeDescription.textContent = teamModes[chatMode.value].description;
+}
+
+function updateChatSend() {
+  chatSend.disabled = chatInput.disabled || chatComposer.hidden || !!pendingChat
+    || !!chatState?.composer.busy || !chatInput.value.trim();
+}
+
+function renderChat() {
+  if (!chatState) return;
+  const {threads, composer, controls, notice} = chatState;
+  const request = threads.find(item => item.id === activeChatId) || (controls.owner ? threads[0] : undefined);
+  activeChatId = request?.id || null;
+  renderChatHistory(threads, [controls.refresh, controls.role, controls.older].filter(Boolean));
+  renderChatTranscript(request);
+  chatTitle.textContent = request ? threadTitle(request) : controls.owner ? "客服对话" : "新建对话";
+  chatThreadMode.hidden = !request?.mode || !Object.hasOwn(teamModes, request.mode);
+  if (!chatThreadMode.hidden) chatThreadMode.textContent = teamModes[request.mode].label;
+  chatNew.hidden = !composer.visible;
+  chatNew.disabled = !ready;
+  const answer = !!request?.pendingReply;
+  chatComposer.hidden = !composer.visible || (!!request && !answer);
+  chatModeControl.hidden = answer;
+  chatInput.placeholder = answer ? "回复客服的补充问题…" : "告诉客服你想完成什么…";
+  chatInput.maxLength = answer ? 2000 : 4000;
+  const draftKey = answer ? JSON.stringify([request.id, request.clarificationId]) : null;
+  if (chatActiveDraft !== draftKey) {
+    chatActiveDraft = draftKey;
+    chatInput.value = chatDrafts.get(draftKey) || "";
+  }
+  chatInput.disabled = !composer.enabled;
+  chatInput.readOnly = !!pendingChat;
+  chatMode.disabled = !composer.enabled || !!pendingChat;
+  chatComposer.setAttribute("aria-busy", String(composer.busy || !!pendingChat));
+  const message = pendingChat ? "正在发送…" : notice?.text || "";
+  chatStatus.hidden = !message;
+  chatStatus.textContent = message;
+  chatStatus.dataset.tone = notice?.error ? "error" : "";
+  updateChatSend();
+}
+
+function receiveChat(state) {
+  if (!state) return;
+  if (chatState && chatState.scope !== state.scope) {
+    pendingChat = null;
+    activeChatId = null;
+    chatDrafts.clear();
+    chatInput.value = "";
+  }
+  if (chatState && chatState.controls.owner !== state.controls.owner) activeChatId = null;
+  chatState = state;
+  const {submission, selectedId} = state;
+  if (pendingChat && submission?.clientId === pendingChat.id) {
+    if (submission.success) {
+      chatDrafts.delete(pendingChat.draftKey);
+      if (chatActiveDraft === pendingChat.draftKey) chatInput.value = "";
+      if (pendingChat.draftKey === null && activeChatId === null) activeChatId = selectedId || null;
+    }
+    pendingChat = null;
+  }
+  renderChat();
+}
+
+chatMode.addEventListener("change", showChatMode);
+chatInput.addEventListener("input", () => {
+  if (chatInput.value) chatDrafts.set(chatActiveDraft, chatInput.value);
+  else chatDrafts.delete(chatActiveDraft);
+  updateChatSend();
+});
+chatInput.addEventListener("keydown", event => {
+  if (event.key === "Enter" && !event.shiftKey && !composing && !event.isComposing && event.keyCode !== 229) {
+    event.preventDefault();
+    if (!chatSend.disabled) chatComposer.requestSubmit();
+  }
+});
+chatComposer.addEventListener("submit", event => {
+  event.preventDefault();
+  if (chatSend.disabled || pendingChat) return;
+  const text = chatInput.value.trim();
+  if (!text || text.length > chatInput.maxLength) return;
+  const clientId = Date.now().toString(36) + "-" + (++chatSequence);
+  pendingChat = {id: clientId, draftKey: chatActiveDraft};
+  const thread = chatActiveDraft === null ? null : chatState.threads.find(item => item.id === activeChatId);
+  const message = {text, clientId, scope: chatState.scope};
+  send("customerSend", thread
+    ? {...message, threadId: thread.id, clarificationId: thread.clarificationId}
+    : {...message, mode: chatMode.value});
+  renderChat();
+});
+chatNew.addEventListener("click", () => {
+  activeChatId = null;
+  historyOpen(false);
+  renderChat();
+  if (!chatInput.disabled) chatInput.focus();
+});
+chatHistoryToggle.addEventListener("click", () => {
+  const open = chatHistoryToggle.getAttribute("aria-expanded") !== "true";
+  historyOpen(open);
+  if (open) {
+    const target = chatThreads.querySelector('[aria-current="true"], .chat-thread') || chatNew;
+    if (!target.hidden) target.focus();
+  }
+});
+chatHistory.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || chatHistoryToggle.getAttribute("aria-expanded") !== "true") return;
+  historyOpen(false);
+  chatHistoryToggle.focus();
+});
+chatThreads.addEventListener("click", event => {
+  const thread = event.target.closest("button[data-chat-id]");
+  if (!thread) return;
+  const wasOpen = chatHistoryToggle.getAttribute("aria-expanded") === "true";
+  activeChatId = thread.dataset.chatId;
+  historyOpen(false);
+  renderChat();
+  if (wasOpen) chatTranscript.focus({preventScroll: true});
+});
+
 function updateDialog(state) {
   if (!state) {
     if (dialog.open) dialog.close();
@@ -328,7 +569,8 @@ function receive(event) {
   if (!state || !Number.isInteger(state.page) || !views[state.page] || !Array.isArray(state.content)) return;
   ready = true;
   if (pageIndex !== state.page) {
-    mounts[pageIndex].replaceChildren();
+    if (pageIndex !== 0) mounts[pageIndex].replaceChildren();
+    else historyOpen(false);
     contentSnapshot = "";
     pageIndex = state.page;
     window.scrollTo(0, 0);
@@ -342,17 +584,21 @@ function receive(event) {
     views[index].hidden = !active;
   }
   pageTitle.textContent = navigation[pageIndex].textContent.trim();
-  if (serviceStatus.textContent !== state.serviceStatus) {
-    serviceStatus.textContent = state.serviceStatus;
-    mobileServiceStatus.textContent = state.serviceStatus;
+  const routeLabels = { local: "本机", lan: "局域网直连", public: "配置地址" };
+  const route = navigation[pageIndex].dataset.page === "team" && routeLabels[state.connectionRoute];
+  const status = route ? `${state.serviceStatus} · ${route}` : state.serviceStatus;
+  if (serviceStatus.textContent !== status) {
+    serviceStatus.textContent = status;
+    mobileServiceStatus.textContent = status;
   }
   statusDot.dataset.state = /失败|不可用|离线|拒绝|无效/.test(state.serviceStatus) ? "error"
     : /已连接|在线|正常/.test(state.serviceStatus) ? "online" : "";
   mobileServiceStatus.dataset.state = statusDot.dataset.state;
 
-  const snapshot = JSON.stringify(state.content);
+  const snapshot = JSON.stringify(pageIndex === 0 ? state.customer : state.content);
   if (snapshot !== contentSnapshot) {
-    renderContent(mounts[pageIndex], state.content, pageIndex === 4);
+    if (pageIndex === 0) receiveChat(state.customer);
+    else renderContent(mounts[pageIndex], state.content, pageIndex === 4);
     contentSnapshot = snapshot;
   }
   updateDialog(state.dialog);

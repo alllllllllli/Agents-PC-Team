@@ -28,6 +28,7 @@ import path from 'node:path';
 import { DEFAULT_BLOB_RETENTION_MS } from './backend.js';
 import { createCustomerIntakeRoutes } from './customer_intake.js';
 import { describeErrorCode, TeamError } from './domain.js';
+import { createLocalNetwork } from './local_network.js';
 import { createProductTaskWorkflow } from './product_task_workflow.js';
 import { SessionIndexStore, validateSessionIndexIdentity } from './session_index_store.js';
 import { Board } from './store.js';
@@ -132,6 +133,7 @@ function clientIp(req) {
  */
 function callerKey(req, routeKey, productRoute) {
   if (routeKey === 'POST /devices/pair') return 'pair|' + clientIp(req);
+  if (routeKey === 'GET /network/local') return 'local-network|' + clientIp(req);
   const tokenHeader = SESSION_INDEX_ROUTES.has(routeKey) || TEAM_DEVICE_ROUTES.has(routeKey)
     || productRoute?.auth === 'device'
     ? 'x-team-device-token'
@@ -462,6 +464,7 @@ function makeRoutes(board, cfg = {}) {
       return {
         ok: true,
         service: 'Agents-PC Team coordination',
+        lan_instance: cfg.localNetwork?.instance ?? null,
         version: BOARD_SERVICE_VERSION,
         schema_version: schema.version,
         schema_version_error: schema.error,
@@ -763,6 +766,7 @@ function readIdentity(body) {
 
 const READ_ONLY_ROUTES = new Set([
   'GET /health',
+  'GET /network/local',
   'GET /task/list',
   'GET /task/get',
   'GET /task/evidence',
@@ -944,9 +948,11 @@ export async function startBoardService(opts = {}) {
 
   // 监听信息先占位，listen() 成功后填真值；/health 读的是这个可变对象。
   const listenState = { host: null, port: null, configured_host: host, exposed: null, hint: null };
+  const localNetwork = createLocalNetwork({ tls: opts.tls, lanPort: opts.lanPort, listen: listenState });
   const { routes, sweepState, gcState, sweepBoard } = makeRoutes(board, {
     cancelTask: customerIntake?.cancelTask,
     listen: listenState,
+    localNetwork,
     gc: gcCfg,
     audit: auditLogger,
     limiter,
@@ -990,10 +996,12 @@ export async function startBoardService(opts = {}) {
       method = req.method ?? 'GET';
       const routeKey = `${method} ${pathname}`;
       const productRoute = productRoutes[routeKey];
+      const isLocalNetworkRoute = routeKey === 'GET /network/local';
       const isPairingRoute = routeKey === 'POST /devices/pair';
       const isTeamRoute = teamRegistry !== null
         && (isPairingRoute || TEAM_OWNER_ROUTES.has(routeKey) || TEAM_DEVICE_ROUTES.has(routeKey));
-      const knownRoute = productRoute !== undefined || isTeamRoute || BLOB_ROUTES.has(routeKey) || SESSION_INDEX_ROUTES.has(routeKey)
+      const knownRoute = productRoute !== undefined || isTeamRoute || isLocalNetworkRoute
+        || BLOB_ROUTES.has(routeKey) || SESSION_INDEX_ROUTES.has(routeKey)
         || routes[routeKey] !== undefined;
 
       // ── 限流（按调用方）──
@@ -1025,6 +1033,21 @@ export async function startBoardService(opts = {}) {
           task_id: null,
           request_id: null,
         };
+      }
+
+      if (isLocalNetworkRoute) {
+        if (req.headers['x-team-device-token'] !== undefined) {
+          const identity = await authenticateDevice(req);
+          teamRegistry?.assertActive(identity);
+        } else {
+          requireAuth(req, 'write');
+        }
+        status = 200;
+        return sendJson(res, status, {
+          ok: true,
+          instance: localNetwork.instance,
+          candidates: localNetwork.candidates(),
+        });
       }
 
       // ── blob 上传/下载单独处理：走二进制，不走 JSON ──

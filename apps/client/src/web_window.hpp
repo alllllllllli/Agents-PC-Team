@@ -12,6 +12,8 @@
 #include <functional>
 
 class QDialog;
+class CustomerPage;
+class CoordinationNetwork;
 class QLabel;
 class QLayout;
 class QStackedWidget;
@@ -23,7 +25,8 @@ class WebWindow final : public QObject {
     Q_OBJECT
 
 public:
-    WebWindow(QStackedWidget* pages, QLabel* service_status, std::function<void(int)> navigate,
+    WebWindow(QStackedWidget* pages, CustomerPage* customer, CoordinationNetwork* network, QLabel* service_status,
+              std::function<void(int)> navigate,
               QList<QWidget*> settings_fields, QObject* parent = nullptr);
     ~WebWindow() override;
 
@@ -45,6 +48,7 @@ public:
     static void warning(QWidget* parent, const QString& title, const QString& message);
 
 private:
+    QJsonObject customer_state();
     QJsonObject widget_state(QWidget* widget, bool include_hidden = false);
     QJsonArray layout_content(QLayout* layout);
     QJsonObject layout_state(QLayout* layout);
@@ -57,6 +61,8 @@ private:
     static WebWindow* instance_;
 
     QStackedWidget* pages_;
+    CustomerPage* customer_;
+    CoordinationNetwork* network_;
     QLabel* service_status_;
     std::function<void(int)> navigate_;
     QList<QWidget*> settings_fields_;

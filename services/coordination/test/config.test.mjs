@@ -73,6 +73,23 @@ test('HTTPS requires both a certificate file and a key file', () => {
   }).tlsFiles, { cert: 'server.pem', key: 'key.pem' });
 });
 
+test('network listeners require TLS and validate the local reverse proxy port', () => {
+  const env = { AGENTS_PC_TEAM_BOARD_TOKEN: token };
+  assert.throws(() => serviceOptionsFromEnvironment({
+    ...env, AGENTS_PC_TEAM_HOST: '0.0.0.0',
+  }), /requires TLS/);
+  assert.throws(() => serviceOptionsFromEnvironment({
+    ...env, AGENTS_PC_TEAM_LAN_PORT: '65536',
+  }), /AGENTS_PC_TEAM_LAN_PORT/);
+  assert.equal(serviceOptionsFromEnvironment({
+    ...env, AGENTS_PC_TEAM_LAN_PORT: '8443',
+  }).lanPort, 8443);
+  assert.equal(serviceOptionsFromEnvironment({
+    ...env, AGENTS_PC_TEAM_HOST: '0.0.0.0',
+    AGENTS_PC_TEAM_TLS_CERT_FILE: 'cert.pem', AGENTS_PC_TEAM_TLS_KEY_FILE: 'key.pem',
+  }).host, '0.0.0.0');
+});
+
 test('invalid TLS files fail startup before creating the service data directory', async (t) => {
   const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-invalid-tls-'));
   t.after(() => fs.rm(directory, { recursive: true, force: true }));
@@ -142,6 +159,12 @@ test('product entry point starts the coordination API with product configuration
     });
     const response = await fetch(`http://127.0.0.1:${address.port}/health`);
     assert.equal(response.status, 200);
+    assert.equal((await response.json()).lan_instance, null);
+    const discovery = `http://127.0.0.1:${address.port}/network/local`;
+    const unauthorized = await fetch(discovery);
+    assert.equal(unauthorized.status, 401);
+    const authorized = await fetch(discovery, { headers: { 'x-team-token': token } });
+    assert.deepEqual(await authorized.json(), { ok: true, instance: null, candidates: [] });
     assert.equal(service.board.dbPath, path.join(directory, 'coordination', 'team.db'));
   } finally {
     if (service) await service.close();
@@ -163,6 +186,7 @@ test('product entry point authenticates session-index requests by registered dev
   try {
     service = await startAgentsPcTeamService({
       AGENTS_PC_TEAM_BOARD_TOKEN: token,
+      AGENTS_PC_TEAM_LAN_PORT: '8443',
       AGENTS_PC_TEAM_DEVICE_CREDENTIALS: JSON.stringify([
         { account_id: 'account-a', device_id: 'windows-1', token: deviceToken },
         { account_id: 'account-b', device_id: 'android-2', token: secondDeviceToken },
@@ -171,6 +195,16 @@ test('product entry point authenticates session-index requests by registered dev
       AGENTS_PC_TEAM_HOST: '127.0.0.1',
       AGENTS_PC_TEAM_PORT: String(address.port),
     });
+
+    const endpoint = `http://127.0.0.1:${address.port}`;
+    const discovery = await fetch(`${endpoint}/network/local`, {
+      headers: { 'x-team-device-token': deviceToken },
+    });
+    assert.equal(discovery.status, 200);
+    const { instance, candidates } = await discovery.json();
+    assert.ok(instance);
+    assert.ok(candidates.every(({ port }) => port === 8443));
+    assert.equal((await (await fetch(`${endpoint}/health`)).json()).lan_instance, instance);
 
     const syncResponse = await fetch(`http://127.0.0.1:${address.port}/session-index/sync`, {
       method: 'POST',

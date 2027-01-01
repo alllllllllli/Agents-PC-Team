@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { isIPv4 } from 'node:net';
 
 import { createDeviceTokenAuthenticator } from './device_auth.js';
 
@@ -15,13 +16,18 @@ function configuredTlsFiles(env) {
   return { cert, key };
 }
 
-function configuredPort(value) {
-  if (value === undefined || value.trim() === '') return DEFAULT_PORT;
+function configuredPort(value, name, fallback) {
+  if (value === undefined || value.trim() === '') return fallback;
   const port = Number(value);
   if (!Number.isInteger(port) || port < 1 || port > 65535) {
-    throw new Error('AGENTS_PC_TEAM_PORT must be an integer between 1 and 65535');
+    throw new Error(`${name} must be an integer between 1 and 65535`);
   }
   return port;
+}
+
+export function isLoopbackHost(host) {
+  return host.toLowerCase() === 'localhost' || host === '::1'
+    || (isIPv4(host) && host.startsWith('127.'));
 }
 
 function defaultDataDirectory(env, platform, homeDirectory) {
@@ -48,10 +54,16 @@ export function serviceOptionsFromEnvironment(
   }
 
   const dataDirectory = defaultDataDirectory(env, platform, homeDirectory);
+  const host = env.AGENTS_PC_TEAM_HOST?.trim() || '127.0.0.1';
+  const tlsFiles = configuredTlsFiles(env);
+  if (!tlsFiles && !isLoopbackHost(host)) {
+    throw new Error('Coordination requires TLS for a non-loopback listener');
+  }
   return {
-    host: env.AGENTS_PC_TEAM_HOST?.trim() || '127.0.0.1',
-    port: configuredPort(env.AGENTS_PC_TEAM_PORT),
-    tlsFiles: configuredTlsFiles(env),
+    host,
+    port: configuredPort(env.AGENTS_PC_TEAM_PORT, 'AGENTS_PC_TEAM_PORT', DEFAULT_PORT),
+    lanPort: configuredPort(env.AGENTS_PC_TEAM_LAN_PORT, 'AGENTS_PC_TEAM_LAN_PORT'),
+    tlsFiles,
     boardPath: path.join(dataDirectory, 'coordination', 'team.db'),
     token,
     readToken,

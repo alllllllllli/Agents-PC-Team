@@ -2,6 +2,11 @@
 
 Agents-PC Team has one owner account. A paired device records a customer request, the owner links the request to an assigned task, and the lead accepts the worker's evidence. The owner then publishes a customer-facing reply. The request and reply can be read from another paired device on the same account.
 
+In **客服**, start a new conversation, choose a collaboration mode, and type your request. Press Enter to send or Shift+Enter for a new line. The sidebar shows earlier conversations. Open one to see its messages, progress, and the result. When customer service asks a question, reply from that conversation's composer.
+
+- **队长模式 (Captain)** is the default for new conversations. The lead assigns and reviews work, and workers cannot use direct peer messages. The service can still send lead-approved evidence to a dependent task.
+- **蜂群模式 (Swarm)** lets eligible workers on the same request exchange messages while working. The lead still assigns work, reviews the evidence, and publishes results through customer service.
+
 ## Send a request
 
 Start the coordination service and pair the customer device using the [local setup guide](../README.md#run-a-local-team). Use the returned device token as the `x-team-device-token` header. For a local smoke check in PowerShell 7, keep it in memory using a masked prompt.
@@ -13,16 +18,17 @@ $requestId = [Guid]::NewGuid().ToString()
 $submission = @{
     request_id = $requestId
     message = 'Calculate 6 times 7 and report the result.'
+    collaboration_mode = 'captain'
 } | ConvertTo-Json -Compress
 Invoke-RestMethod -Uri "$origin/customer/requests" -Method Post `
     -Headers $deviceHeaders -ContentType 'application/json' -Body $submission
 ```
 
-Reuse the same request ID and message to retry a submission after an uncertain response. A different message with the same ID is rejected. Use `GET /customer/requests/detail?request_id=<id>` for one request or `GET /customer/requests` for recent requests. To read older requests, pass the returned `next_cursor` as `?cursor=<value>`.
+Reuse the same request ID, message, and `collaboration_mode` (`captain` or `swarm`) to retry a submission after an uncertain response. Use `GET /customer/requests/detail?request_id=<id>` for one request or `GET /customer/requests` for recent requests. To read older requests, pass the returned `next_cursor` as `?cursor=<value>`.
 
 ## Clarify a request before dispatch
 
-In the Qt client, open **客服**. In **处理需求**, choose **请需求方补充…** on an unassigned request. From a paired device, the person who submitted the request can choose **回复补充问题…**. After the reply reaches the owner's list, the owner can continue with **派发此需求…**. The draft task description includes the questions and replies when they fit within its 4,000-character limit.
+In **客服**, select **处理需求**, open an unassigned conversation, and choose **请需求方补充…**. From a paired device, open that conversation and reply in its composer. After the reply reaches the owner's list, the owner can continue with **派发此需求…**. The draft task description includes the questions and replies when they fit within its 4,000-character limit.
 
 While **客服** is visible, recent requests update about every 15 seconds. After loading older requests, the list stays in place until you choose **刷新需求** or reopen the page.
 

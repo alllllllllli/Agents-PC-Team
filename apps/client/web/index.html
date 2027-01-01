@@ -2,7 +2,7 @@
 <html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="color-scheme" content="light dark">
   <title>Agents-PC Team</title>
   <link rel="stylesheet" href="styles.css">
@@ -46,10 +46,49 @@
 
       <div class="main-content">
         <section id="customer-view" class="page-view" data-view="customer" aria-labelledby="page-title">
-          <div class="page-overview overview-customer">
-            <div class="overview-copy"><h2>需求与回复</h2><p>提交需求，答复补充问题，查看团队验收后的结果。</p></div>
+          <div class="customer-workspace">
+            <aside id="customer-history" class="chat-history" aria-labelledby="chat-history-title">
+              <div class="chat-history-header">
+                <h2 id="chat-history-title">对话记录</h2>
+                <button type="button" id="customer-new" class="button button-quiet chat-new" disabled>
+                  <span class="icon icon-plus" aria-hidden="true"></span>新建对话
+                </button>
+              </div>
+              <nav id="customer-threads" class="chat-threads" aria-label="客服对话"></nav>
+              <div id="customer-controls" class="chat-history-controls"></div>
+            </aside>
+            <div class="chat-conversation">
+              <header class="chat-header">
+                <div class="chat-heading">
+                  <div id="customer-thread-mode" class="chat-thread-mode" hidden></div>
+                  <h2 id="customer-thread-title">新建对话</h2>
+                </div>
+                <button type="button" id="customer-history-toggle" class="button button-secondary chat-history-toggle"
+                  aria-controls="customer-history" aria-expanded="false">对话记录</button>
+              </header>
+              <div id="customer-content" class="view-content chat-transcript" data-content="customer"
+                data-loading-label="正在连接应用…" tabindex="0" aria-label="对话消息"></div>
+              <div class="chat-footer">
+                <p id="customer-status" class="chat-status" role="status" hidden></p>
+                <form id="customer-composer" class="chat-composer" aria-label="发送给客服">
+                  <textarea id="customer-message" class="chat-input" rows="2" maxlength="4000" aria-label="消息"
+                    placeholder="告诉客服你想完成什么…" disabled></textarea>
+                  <div class="chat-composer-controls">
+                    <div id="customer-mode-control" class="chat-mode-control">
+                      <label for="customer-mode" class="visually-hidden">协作模式</label>
+                      <select id="customer-mode" class="chat-mode-select" aria-describedby="customer-mode-description" disabled>
+                        <option value="captain">队长模式</option>
+                        <option value="swarm">蜂群模式</option>
+                      </select>
+                      <span id="customer-mode-description" class="chat-mode-description">队长派活，子代理只与队长沟通</span>
+                    </div>
+                    <button type="submit" id="customer-send" class="button button-primary chat-send"
+                      aria-label="发送消息" title="发送消息" disabled><span class="icon icon-send" aria-hidden="true"></span></button>
+                  </div>
+                </form>
+              </div>
+            </div>
           </div>
-          <div id="customer-content" class="view-content" data-content="customer" data-loading-label="正在连接应用…"></div>
         </section>
 
         <section id="team-view" class="page-view" data-view="team" aria-labelledby="page-title" hidden>

@@ -3,7 +3,6 @@
 
 #include <QApplication>
 #include <QCryptographicHash>
-#include <QDateTime>
 #include <QFrame>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -57,15 +56,6 @@ QString reply_error(QNetworkReply& reply, const QJsonObject& object) {
     return QString("服务返回无效响应（HTTP %1）。").arg(status);
 }
 
-QString request_status(const QString& state) {
-    if (state == "received") return "已收件";
-    if (state == "needs_clarification") return "等待补充信息";
-    if (state == "in_progress") return "处理中";
-    if (state == "completed") return "已收到结果";
-    if (state == "canceled") return "已取消";
-    return "状态未知";
-}
-
 QLabel* text_label(const QString& text, QWidget* parent) {
     auto* label = new QLabel(text, parent);
     label->setTextFormat(Qt::PlainText);
@@ -105,11 +95,8 @@ CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispa
     layout->addWidget(title);
 
     actions_ = new QBoxLayout(QBoxLayout::LeftToRight);
-    submit_ = new QPushButton("提交需求…", this);
-    submit_->setProperty("primaryAction", true);
     refresh_ = new QPushButton("刷新需求", this);
     mode_ = new QPushButton("处理需求", this);
-    actions_->addWidget(submit_);
     actions_->addWidget(refresh_);
     actions_->addWidget(mode_);
     actions_->addStretch();
@@ -130,7 +117,6 @@ CustomerPage::CustomerPage(QNetworkAccessManager& network, DispatchRequest dispa
     next_ = new QPushButton("加载更早的需求", this);
     layout->addWidget(next_, 0, Qt::AlignLeft);
 
-    connect(submit_, &QPushButton::clicked, this, [this] { submit_request(); });
     connect(refresh_, &QPushButton::clicked, this, [this] { refresh(); });
     connect(next_, &QPushButton::clicked, this, [this] { read_requests(true); });
     connect(mode_, &QPushButton::clicked, this, [this] {
@@ -158,6 +144,9 @@ void CustomerPage::set_connection(const QUrl& service, const QString& account,
     owner_token_ = owner_token;
     if (owner_token_.isEmpty()) owner_mode_ = false;
     if (device_token_.isEmpty() && !owner_token_.isEmpty()) owner_mode_ = true;
+    selected_conversation_.clear();
+    submission_ = {};
+    ++chat_scope_;
     clear_requests();
     if (WebWindow::is_active_page(this)) refresh();
     else update_controls();
@@ -168,6 +157,9 @@ void CustomerPage::clear_requests() {
     refresh_reply_.clear();
     if (prior_refresh) prior_refresh->abort();
     recent_requests_ = {};
+    conversation_requests_.clear();
+    conversation_ids_.clear();
+    conversation_cards_.clear();
     cursor_ = 0;
     has_loaded_history_ = false;
     while (auto* item = requests_->takeAt(0)) {
@@ -181,8 +173,6 @@ void CustomerPage::clear_requests() {
 
 void CustomerPage::update_controls() {
     const bool ready = !service_.isEmpty() && active_reply_.isNull();
-    submit_->setVisible(!owner_mode_);
-    submit_->setEnabled(ready && !device_token_.isEmpty());
     refresh_->setEnabled(ready && !(owner_mode_ ? owner_token_ : device_token_).isEmpty());
     mode_->setText(owner_mode_ ? "查看我的需求" : "处理需求");
     mode_->setVisible(!owner_token_.isEmpty() && !device_token_.isEmpty());
@@ -192,6 +182,7 @@ void CustomerPage::update_controls() {
 }
 
 void CustomerPage::set_status(const QString& message, bool error) {
+    status_error_ = error;
     status_->setText(message);
     status_->setStyleSheet(error ? "color: #a12828;" : QString());
 }
@@ -202,7 +193,20 @@ void CustomerPage::refresh() {
 
 void CustomerPage::set_compact(bool compact) {
     actions_->setDirection(compact ? QBoxLayout::TopToBottom : QBoxLayout::LeftToRight);
-    for (auto* button : {submit_, refresh_, mode_, next_}) button->setMinimumHeight(compact ? 42 : 0);
+    for (auto* button : {refresh_, mode_, next_}) button->setMinimumHeight(compact ? 42 : 0);
+}
+
+void CustomerPage::append_requests(const QJsonArray& page) {
+    for (const auto& entry : page) {
+        const auto request = entry.toObject();
+        const auto id = request.value("request_id").toString();
+        if (id.isEmpty() || conversation_requests_.contains(id)) continue;
+        auto* card = request_card(request);
+        requests_->addWidget(card);
+        conversation_requests_.insert(id, request);
+        conversation_ids_.append(id);
+        conversation_cards_.insert(id, card);
+    }
 }
 
 void CustomerPage::read_requests(bool append, const QString& success_message) {
@@ -240,9 +244,7 @@ void CustomerPage::read_requests(bool append, const QString& success_message) {
         const auto page = requests.toArray();
         if (!append) recent_requests_ = page;
         if (append) has_loaded_history_ = true;
-        for (const auto& entry : page) {
-            if (entry.isObject()) requests_->addWidget(request_card(entry.toObject()));
-        }
+        append_requests(page);
         cursor_ = next;
         set_status(!success_message.isEmpty() ? success_message : requests_->count() == 0 ? "暂无需求。" : QString());
         update_controls();
@@ -276,9 +278,7 @@ void CustomerPage::refresh_recent_requests() {
         clear_requests();
         recent_requests_ = page;
         cursor_ = object.value("next_cursor").toInteger();
-        for (const auto& entry : page) {
-            if (entry.isObject()) requests_->addWidget(request_card(entry.toObject()));
-        }
+        append_requests(page);
         requests_->activate();
         scroll_bar->setValue(position);
         if (empty && status_->text() == "暂无需求。") set_status({});
@@ -290,48 +290,29 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
     auto* card = new QFrame(this);
     card->setObjectName("taskCard");
     auto* layout = new QVBoxLayout(card);
-    const auto date = QDateTime::fromMSecsSinceEpoch(request.value("created_at").toInteger()).toLocalTime();
     const auto status = request.value("status").toString();
-    auto* state = text_label(QString("%1 · %2").arg(request_status(status),
-        date.toString("yyyy-MM-dd HH:mm")), card);
-    state->setObjectName("cardTitle");
-    state->setProperty("requestState", status);
-    layout->addWidget(state);
     const auto message = request.value("message").toString();
     const auto request_id = request.value("request_id").toString();
-    layout->addWidget(text_label(message, card));
     const auto rounds = request.value("clarifications").toArray();
     const auto latest_id = rounds.isEmpty() ? QString{}
         : rounds.last().toObject().value("clarification_id").toString();
     QString clarification_context;
-    QString pending_clarification_id;
     for (const auto& entry : rounds) {
         const auto round = entry.toObject();
         const auto question = round.value("question").toString();
         const auto answer = round.value("answer").toString();
         if (question.isEmpty()) continue;
-        const auto question_line = "补充问题：" + question;
-        layout->addWidget(text_label(question_line, card));
         if (!answer.isEmpty()) {
-            const auto answer_line = "需求方回复：" + answer;
-            layout->addWidget(text_label(answer_line, card));
-            clarification_context += "\n\n" + question_line + '\n' + answer_line;
-        } else if (round.value("answer").isNull()) {
-            pending_clarification_id = round.value("clarification_id").toString();
+            clarification_context += "\n\n补充问题：" + question + "\n需求方回复：" + answer;
         }
     }
     const auto result = request.value("result").toString();
-    if (!result.isEmpty()) layout->addWidget(text_label("客服回复\n" + result, card));
 
     if (owner_mode_) {
         const auto task = request.value("task_id").toString();
         auto task_ids = request.value("task_ids").toArray();
         if (task_ids.isEmpty() && !task.isEmpty()) task_ids.append(task);
         const auto progress = request.value("task_progress").toObject();
-        if (!progress.isEmpty()) {
-            layout->addWidget(text_label(QString("已验收 %1 / %2 项任务")
-                .arg(progress.value("accepted").toInt()).arg(progress.value("total").toInt()), card));
-        }
         for (const auto& entry : task_ids) {
             const auto task_id = entry.toString();
             if (task_id.isEmpty()) continue;
@@ -374,35 +355,61 @@ QWidget* CustomerPage::request_card(const QJsonObject& request) {
             connect(relay, &QPushButton::clicked, this, [this, request_id] { relay_result(request_id); });
             layout->addWidget(relay, 0, Qt::AlignLeft);
         }
-    } else if (status == "needs_clarification" && !request_id.isEmpty() && !pending_clarification_id.isEmpty()) {
-        auto* answer = new QPushButton("回复补充问题…", card);
-        answer->setProperty("primaryAction", true);
-        connect(answer, &QPushButton::clicked, this, [this, request_id, pending_clarification_id] {
-            answer_clarification(request_id, pending_clarification_id);
-        });
-        layout->addWidget(answer, 0, Qt::AlignLeft);
     }
     return card;
 }
 
-void CustomerPage::submit_request() {
-    if (active_reply_ || owner_mode_ || device_token_.isEmpty()) return;
-    bool confirmed = false;
-    const auto message = WebWindow::multi_line_text(this, "提交需求", "描述你希望团队完成的工作",
-        {}, &confirmed).trimmed();
-    if (!confirmed) return;
-    if (message.isEmpty() || message.size() > 4000) {
-        set_status("需求内容须为 1 到 4000 字。", true);
+void CustomerPage::send_chat_message(const QJsonObject& event) {
+    const auto client_id = event.value("clientId").toString();
+    if (client_id.isEmpty() || client_id.size() > 128
+        || event.value("scope").toString() != QString::number(chat_scope_)) return;
+    auto reject = [this, &client_id](const QString& message) {
+        submission_ = {{"clientId", client_id}, {"success", false}};
+        set_status(message, true);
+    };
+    if (active_reply_ || owner_mode_ || device_token_.isEmpty() || service_.isEmpty()) {
+        reject("暂时无法发送。请检查设备配对或等待当前操作完成。");
         return;
     }
-    const QJsonObject fingerprint{{"service", service_.toString()}, {"account", account_}, {"message", message}};
+    const auto message = event.value("text").toString().trimmed();
+    const auto thread_id = event.value("threadId").toString();
+    if (!thread_id.isEmpty()) {
+        const auto request = conversation_requests_.value(thread_id);
+        const auto clarifications = request.value("clarifications").toArray();
+        const auto pending = clarifications.isEmpty() ? QJsonObject{} : clarifications.last().toObject();
+        const auto clarification_id = pending.value("clarification_id").toString();
+        if (request.value("status") != "needs_clarification" || !pending.value("answer").isNull()
+            || clarification_id.isEmpty() || clarification_id != event.value("clarificationId").toString()) {
+            reject("这条会话当前没有待回复的补充问题。");
+            return;
+        }
+        if (message.isEmpty() || message.size() > max_clarification_length) {
+            reject("补充信息须为 1 到 2000 字。");
+            return;
+        }
+        send_request("/customer/requests/answer", {{"request_id", thread_id}, {"clarification_id", clarification_id},
+                     {"answer", message}}, "补充信息已发送。", {}, client_id);
+        return;
+    }
+    const auto mode = event.value("mode").toString();
+    if (mode != "captain" && mode != "swarm") {
+        reject("请选择协作模式。");
+        return;
+    }
+    if (message.isEmpty() || message.size() > 4000) {
+        reject("需求内容须为 1 到 4000 字。");
+        return;
+    }
+    const QJsonObject fingerprint{{"service", service_.toString()}, {"account", account_}, {"message", message},
+                                  {"collaboration_mode", mode}};
     const auto key = pending_id_key("pendingRequest", fingerprint);
     const auto request_id = load_or_create_pending_id(key);
     if (request_id.isEmpty()) {
-        set_status("无法保存此需求的重试编号。", true);
+        reject("无法保存此需求的重试编号。");
         return;
     }
-    send_request("/customer/requests", {{"request_id", request_id}, {"message", message}}, "需求已提交。", key);
+    send_request("/customer/requests", {{"request_id", request_id}, {"message", message}, {"collaboration_mode", mode}},
+                 "需求已发送。", key, client_id);
 }
 
 void CustomerPage::ask_clarification(const QString& request_id, const QString& latest_clarification_id) {
@@ -427,20 +434,6 @@ void CustomerPage::ask_clarification(const QString& request_id, const QString& l
     }
     send_request("/team/requests/clarify", {{"request_id", request_id}, {"clarification_id", clarification_id},
                  {"expected_clarification_id", expected_id}, {"question", question}}, "已请需求方补充信息。", key);
-}
-
-void CustomerPage::answer_clarification(const QString& request_id, const QString& clarification_id) {
-    if (active_reply_ || owner_mode_ || device_token_.isEmpty()) return;
-    bool confirmed = false;
-    const auto answer = WebWindow::multi_line_text(this, "回复补充问题", "填写补充信息",
-        {}, &confirmed).trimmed();
-    if (!confirmed) return;
-    if (answer.isEmpty() || answer.size() > max_clarification_length) {
-        set_status("补充信息须为 1 到 2000 字。", true);
-        return;
-    }
-    send_request("/customer/requests/answer", {{"request_id", request_id}, {"clarification_id", clarification_id},
-                 {"answer", answer}}, "补充信息已发送。");
 }
 
 void CustomerPage::link_request(const QString& request_id) {
@@ -483,7 +476,7 @@ void CustomerPage::relay_result(const QString& request_id) {
 }
 
 void CustomerPage::send_request(const QString& path, QJsonObject body, const QString& success_message,
-                                const QString& pending_key) {
+                                const QString& pending_key, const QString& client_id) {
     const auto token = owner_mode_ ? owner_token_ : device_token_;
     if (service_.isEmpty() || token.isEmpty() || active_reply_) return;
     auto* reply = network_.post(customer_request(service_, path, token, owner_mode_),
@@ -491,15 +484,17 @@ void CustomerPage::send_request(const QString& path, QJsonObject body, const QSt
     active_reply_ = reply;
     set_status("正在提交…");
     update_controls();
-    connect(reply, &QNetworkReply::finished, this, [this, reply, success_message, pending_key] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, success_message, pending_key, client_id] {
         const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
         const auto object = QJsonDocument::fromJson(reply->readAll()).object();
         const auto error = reply_error(*reply, object);
         reply->deleteLater();
         if (active_reply_ != reply) return;
         active_reply_.clear();
-        if (!error.isEmpty() || !object.value("request").isObject()) {
+        const auto request = object.value("request").toObject();
+        if (!error.isEmpty() || request.isEmpty()) {
             const auto hint = status == 409 ? QString("请刷新需求后核对当前状态。") : QString{};
+            if (!client_id.isEmpty()) submission_ = {{"clientId", client_id}, {"success", false}};
             set_status("提交失败。" + error + hint, true);
             update_controls();
             return;
@@ -507,6 +502,16 @@ void CustomerPage::send_request(const QString& path, QJsonObject body, const QSt
         if (!pending_key.isEmpty()) {
             QSettings settings;
             settings.remove(pending_key);
+        }
+        if (!client_id.isEmpty()) {
+            submission_ = {{"clientId", client_id}, {"success", true}};
+            selected_conversation_ = request.value("request_id").toString();
+            if (conversation_requests_.contains(selected_conversation_)) {
+                conversation_requests_.insert(selected_conversation_, request);
+            } else {
+                append_requests(QJsonArray{request});
+                if (conversation_ids_.removeOne(selected_conversation_)) conversation_ids_.prepend(selected_conversation_);
+            }
         }
         read_requests(false, success_message);
     });

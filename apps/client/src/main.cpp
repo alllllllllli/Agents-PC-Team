@@ -1,3 +1,4 @@
+#include "coordination_network.hpp"
 #include "customer_page.hpp"
 #include "device_credentials.hpp"
 #include "local_sessions.hpp"
@@ -184,7 +185,7 @@ QList<QPair<QString, QString>> assignment_members(const QJsonObject& roster, con
 
 class TeamClientWindow final : public QMainWindow {
 public:
-    TeamClientWindow() : network_(new QNetworkAccessManager(this)) {
+    TeamClientWindow() : network_(new CoordinationNetwork(this)) {
         setWindowTitle("Agents-PC Team");
         resize(1120, 780);
 
@@ -208,7 +209,7 @@ public:
         session_account_input_->setAccessibleName("账号标识");
         session_device_input_->setAccessibleName("设备标识");
         session_token_input_->setAccessibleName("设备凭证");
-        auto* bridge = new WebWindow(pages_, service_status_, [this](int index) { select_page(index); },
+        auto* bridge = new WebWindow(pages_, customer_page_, network_, service_status_, [this](int index) { select_page(index); },
             {endpoint_input_, token_input_, task_actor_input_, session_account_input_, session_device_input_,
              session_token_input_, session_auto_sync_}, this);
         setCentralWidget(create_html_host(*bridge, this));
@@ -282,6 +283,7 @@ private:
         const auto endpoint = device_service_url(endpoint_input_->text());
         const auto device_token = endpoint == credential_endpoint_ ? session_token_input_->text().trimmed().toUtf8() : QByteArray{};
         const auto owner_token = endpoint == owner_credential_endpoint_ ? token_input_->text().trimmed().toUtf8() : QByteArray{};
+        network_->configure(endpoint, device_token, owner_token);
         customer_page_->set_connection(endpoint, session_account_input_->text().trimmed(), device_token, owner_token);
     }
 
@@ -2250,7 +2252,7 @@ private:
         });
     }
 
-    QNetworkAccessManager* network_{};
+    CoordinationNetwork* network_{};
     QPointer<QNetworkReply> active_task_write_request_{};
     QNetworkReply* active_task_request_{};
     QLineEdit* endpoint_input_{};

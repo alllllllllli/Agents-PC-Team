@@ -2,6 +2,8 @@ find_package(Qt6 6.12 REQUIRED COMPONENTS Widgets Network Sql Concurrent)
 
 qt_add_executable(agents_pc_team_client
     src/main.cpp
+    src/coordination_network.cpp
+    src/coordination_network.hpp
     src/customer_page.cpp
     src/customer_page.hpp
     src/device_credentials.cpp

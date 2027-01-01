@@ -14,7 +14,13 @@ $env:AGENTS_PC_TEAM_TLS_KEY_FILE = 'F:\team-deployment\privkey.pem'
 npm --prefix services/coordination start
 ```
 
-The listener defaults to `127.0.0.1`, so run the Sakura client on the same host. Both PEM files are required for HTTPS and are loaded at startup. Restart the service after replacing the files. A deployment with its own HTTPS reverse proxy can leave the two TLS settings unset and have the proxy forward to the service's loopback HTTP port, `13090` by default.
+The listener defaults to `127.0.0.1`, so run the Sakura client on the same host. The service requires TLS 1.2 or newer on network interfaces. Both PEM files are required for HTTPS and are loaded at startup. Restart the service after replacing the files. A deployment with its own HTTPS reverse proxy can leave the two TLS settings unset and forward to the service's loopback HTTP port, `13090` by default.
+
+## Prefer the local network
+
+Keep the same configured HTTPS address on Windows and Android. After pairing, clients can check the local addresses advertised by that service. They use a directly reachable local address when its TLS certificate is valid for the configured hostname and the service identity matches. The **团队** page shows the selected route. If the local connection is lost, later requests return to the configured address. Credentials and the configured address do not change when switching routes.
+
+For a coordination service that terminates TLS itself, set `AGENTS_PC_TEAM_HOST` to the coordination host's LAN address or `0.0.0.0` and use the same certificate and TLS listener for local clients and the Sakura tunnel. A local reverse proxy can advertise its HTTPS port explicitly with `AGENTS_PC_TEAM_LAN_PORT`. Limit inbound traffic to the LAN with the host firewall if the machine also has a public interface. Automatic local routing requires a configured, trusted HTTPS address and an initial successful discovery. Windows on the service host can still use loopback HTTP for local development.
 
 ## Check a coordination endpoint
 

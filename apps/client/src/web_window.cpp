@@ -1,4 +1,6 @@
 #include "web_window.hpp"
+#include "coordination_network.hpp"
+#include "customer_page.hpp"
 
 #include <QAbstractButton>
 #include <QBoxLayout>
@@ -75,9 +77,11 @@ void set_primary(QPushButton* button) {
 
 WebWindow* WebWindow::instance_ = nullptr;
 
-WebWindow::WebWindow(QStackedWidget* pages, QLabel* service_status, std::function<void(int)> navigate,
+WebWindow::WebWindow(QStackedWidget* pages, CustomerPage* customer, CoordinationNetwork* network, QLabel* service_status,
+                     std::function<void(int)> navigate,
                      QList<QWidget*> settings_fields, QObject* parent)
-    : QObject(parent), pages_(pages), service_status_(service_status), navigate_(std::move(navigate)),
+    : QObject(parent), pages_(pages), customer_(customer), network_(network), service_status_(service_status),
+      navigate_(std::move(navigate)),
       settings_fields_(std::move(settings_fields)) {
     Q_ASSERT(!instance_);
     instance_ = this;
@@ -149,8 +153,6 @@ QJsonObject WebWindow::widget_state(QWidget* widget, bool include_hidden) {
         if (label->text().isEmpty()) return {};
         result.insert("type", "label");
         result.insert("text", label->text());
-        const auto status = label->property("requestState").toString();
-        if (!status.isEmpty()) result.insert("status", status);
         if (label->styleSheet().contains("#a12828")) result.insert("tone", "error");
         if (label->styleSheet().contains("#825b12")) result.insert("tone", "warning");
         return result;
@@ -233,11 +235,62 @@ QJsonObject WebWindow::widget_state(QWidget* widget, bool include_hidden) {
     return result;
 }
 
+QJsonObject WebWindow::customer_state() {
+    QJsonArray threads;
+    for (const auto& id : std::as_const(customer_->conversation_ids_)) {
+        const auto request = customer_->conversation_requests_.value(id);
+        const auto created = request.value("created_at").toInteger();
+        auto updated = created;
+        QJsonArray messages;
+        auto add_message = [&updated, &messages](const QString& role, const QJsonValue& text, qint64 at) {
+            if (text.toString().isEmpty()) return;
+            messages.append(QJsonObject{{"role", role}, {"text", text}, {"at", at}});
+            updated = qMax(updated, at);
+        };
+        add_message("user", request.value("message"), created);
+        QString clarification_id;
+        for (const auto& entry : request.value("clarifications").toArray()) {
+            const auto round = entry.toObject();
+            add_message("assistant", round.value("question"), round.value("asked_at").toInteger());
+            add_message("user", round.value("answer"), round.value("answered_at").toInteger());
+            clarification_id = round.value("answer").isNull() ? round.value("clarification_id").toString() : QString{};
+        }
+        add_message("assistant", request.value("result"), request.value("relayed_at").toInteger());
+        const auto status = request.value("status").toString();
+        const auto progress = request.value("task_progress").toObject();
+        const auto mode = request.value("collaboration_mode").toString();
+        const auto* card = customer_->conversation_cards_.value(id);
+        threads.append(QJsonObject{{"id", id}, {"mode", mode == "swarm" ? "swarm" : "captain"},
+            {"status", status}, {"updatedAt", updated}, {"messages", messages}, {"actions", layout_content(card->layout())},
+            {"pendingReply", !customer_->owner_mode_ && !clarification_id.isEmpty() && status == "needs_clarification"},
+            {"clarificationId", clarification_id},
+            {"progress", progress.isEmpty() ? QString{} : QString("已验收 %1 / %2 项任务")
+                .arg(progress.value("accepted").toInt()).arg(progress.value("total").toInt())}});
+    }
+    auto control = [this](QPushButton* button) -> QJsonValue {
+        if (button->isHidden()) return QJsonValue::Null;
+        return widget_state(button);
+    };
+    const bool visible = !customer_->owner_mode_;
+    const bool busy = !customer_->active_reply_.isNull();
+    const bool enabled = visible && !customer_->device_token_.isEmpty() && !customer_->service_.isEmpty();
+    const auto notice = customer_->status_->text();
+    return {{"threads", threads}, {"selectedId", customer_->selected_conversation_},
+        {"scope", QString::number(customer_->chat_scope_)},
+        {"submission", customer_->submission_.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(customer_->submission_)},
+        {"composer", QJsonObject{{"enabled", enabled}, {"visible", visible}, {"busy", busy}}},
+        {"controls", QJsonObject{{"owner", customer_->owner_mode_}, {"refresh", control(customer_->refresh_)},
+            {"role", control(customer_->mode_)}, {"older", control(customer_->next_)}}},
+        {"notice", notice.isEmpty() ? QJsonValue(QJsonValue::Null)
+            : QJsonValue(QJsonObject{{"text", notice}, {"error", customer_->status_error_}})}};
+}
+
 QString WebWindow::state() {
     QJsonArray content;
+    const bool customer_active = !settings_active_ && pages_->currentWidget() == customer_;
     if (settings_active_) {
         for (auto* field : settings_fields_) content.append(widget_state(field, true));
-    } else if (const auto* page = pages_->currentWidget()) {
+    } else if (const auto* page = customer_active ? nullptr : pages_->currentWidget()) {
         content = layout_content(page->layout());
         for (qsizetype index = 0; index < content.size(); ++index) {
             if (content.at(index).toObject().value("name") != "pageTitle") continue;
@@ -255,7 +308,9 @@ QString WebWindow::state() {
     }
     return QString::fromUtf8(QJsonDocument(QJsonObject{
         {"page", page_index}, {"serviceStatus", service_status_->text()},
+        {"connectionRoute", network_->route_label()},
         {"content", content}, {"settings", settings_active_ ? content : QJsonArray{}},
+        {"customer", customer_active ? QJsonValue(customer_state()) : QJsonValue(QJsonValue::Null)},
         {"dialog", dialog_state},
     }).toJson(QJsonDocument::Compact));
 }
@@ -270,6 +325,10 @@ void WebWindow::dispatch(const QString& json) {
 void WebWindow::dispatch_event(const QJsonObject& event) {
     const auto type = event.value("type").toString();
     auto* dialog = active_dialog();
+    if (type == "customerSend") {
+        if (!dialog && !settings_active_ && pages_->currentWidget() == customer_) customer_->send_chat_message(event);
+        return;
+    }
     if (type == "navigate") {
         if (dialog || !integer_between(event.value("page"), 0, pages_->count())) return;
         const auto target = event.value("page").toInt();
