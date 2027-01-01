@@ -12,6 +12,8 @@ The Android client builds on [Eta v4.0.5](https://github.com/Mangi-11/Eta/tree/4
 
 Use trusted HTTPS for connections between physical devices. The debug APK also allows HTTP on loopback and the Android Emulator host address `10.0.2.2`. Eta keeps the paired device credential in local storage encrypted with Android Keystore.
 
+With a configured HTTPS hostname, Eta can use a local address advertised by coordination. The address must be on an active local subnet, present a trusted certificate for the configured hostname, and report the same coordination instance. Eta returns to the saved address if the local route drops. See [device connectivity](../../../docs/connectivity.md#prefer-the-local-network) for the service settings.
+
 ## Build a debug APK
 
 Set `JAVA_HOME` to a JDK 25 installation and `ANDROID_HOME` to an Android SDK with Platform 37.2, Build Tools 37.0.0, and NDK 30.0.16248370. To keep the SDK and Gradle cache on the project drive, set `ANDROID_HOME`, `ANDROID_USER_HOME`, and `GRADLE_USER_HOME` to directories on that drive.
