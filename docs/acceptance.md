@@ -65,6 +65,10 @@ The Tauri debug build from `52cfcc8` paired against a configured HTTPS hostname 
 
 The application refreshed the roster through the configured endpoint when the WideWired listener was stopped and switched back after the listener was restored. The request logs and route label matched during both transitions. This run used the debug client and an isolated network fixture.
 
+### Android 12 ARM64 preview package
+
+The Eta APK from `214d633` (SHA-256 `230a102cc0e6ef9185da42a4840fd438d8b1be94d850df847969792487837d94`) has minimum API 31 and includes only ARM64 native libraries. It uses the existing Android debug signing certificate and contains no acceptance CA or test trust configuration. On the S5 running Android 12L, the APK installed over the previous preview, opened Eta and the Agents-PC Team settings, and read an existing Codex test index through its saved pairing.
+
 ## Earlier Qt Android builds
 
 Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
