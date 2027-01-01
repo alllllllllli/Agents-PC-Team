@@ -267,6 +267,7 @@ function App() {
   const chatInput = useRef<HTMLTextAreaElement>(null);
 
   const selected = requests.find((request) => request.request_id === selectedId);
+  const renderGeneration = accountGeneration.current;
   const readError = readErrors[page];
   const readBusy = reading[page];
   const showingSetupGuide = page === "chat" && !restoringPairing && (!device || setupGuideOpen);
@@ -790,7 +791,12 @@ function App() {
           </div>}
 
         {page === "team" && device && <TeamPage key={device.deviceId} roster={roster} deviceId={device.deviceId}
-          refresh={() => refresh("team", false, true)} onCurrentRevoked={clearLocalPairing}
+          refresh={async () => {
+            if (accountGeneration.current === renderGeneration) await refresh("team", false, true);
+          }}
+          onCurrentRevoked={(error) => {
+            if (accountGeneration.current === renderGeneration) clearLocalPairing(error);
+          }}
           icon={(role) => <Icon name={role === "lead" ? "captain" : "team"} />}
           statusLabel={(status) => statuses[status] ?? status} messageForError={messageForError} />}
 
