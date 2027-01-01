@@ -872,6 +872,7 @@ export async function startBoardService(opts = {}) {
       taskWorkflow = createProductTaskWorkflow(context);
       customerIntake = createCustomerIntakeRoutes({ ...context, assignTask: taskWorkflow.assign,
         closeTaskChildren: taskWorkflow.closeTaskChildren });
+      taskWorkflow.connectCustomerIntake(customerIntake);
       productRoutes = {
         ...taskWorkflow.routes,
         ...customerIntake.routes,

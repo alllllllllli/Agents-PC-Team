@@ -23,6 +23,7 @@ test('customer requests survive restart and show only the explicitly relayed acc
     const workflow = createProductTaskWorkflow({ board, directory });
     const intake = createCustomerIntakeRoutes({ board, directory, assignTask: workflow.assign,
       closeTaskChildren: workflow.closeTaskChildren });
+    workflow.connectCustomerIntake(intake);
     routes = { ...workflow.routes, ...intake.routes };
   }
 
@@ -57,12 +58,15 @@ test('customer requests survive restart and show only the explicitly relayed acc
   assert.deepEqual(submitted, {
     request_id: requestId,
     message: submission.message,
+    collaboration_mode: 'captain',
     created_at: submitted.created_at,
     status: 'received',
     result: null,
     relayed_at: null,
   });
   assert.deepEqual(call('POST /customer/requests', submission).request, submitted);
+  assert.throws(() => call('POST /customer/requests', { ...submission, collaboration_mode: 'swarm' }), { code: 'CONFLICT' });
+  assert.throws(() => call('POST /customer/requests', { ...submission, collaboration_mode: 'other' }), { code: 'INVALID_FIELD' });
   assert.throws(() => call('POST /customer/requests', { ...submission, message: 'Different request.' }), { code: 'CONFLICT' });
   const otherAccount = { ...customer, accountId: 'another-owner' };
   assert.throws(() => readCustomer(otherAccount), { code: 'UNAUTHORIZED' });
@@ -94,6 +98,10 @@ test('customer requests survive restart and show only the explicitly relayed acc
   assert.deepEqual(readCustomer(worker), { ...submitted, status: 'in_progress' });
 
   const { attempt } = call('POST /worker/tasks/claim', { task_id: taskId }, worker);
+  assert.throws(() => call('POST /worker/tasks/inbox', { task_id: taskId, attempt }, worker), { code: 'CONFLICT' });
+  assert.throws(() => call('POST /worker/tasks/message', {
+    task_id: taskId, attempt, to_task_id: taskId, message_id: 'captain-message', message: 'Hello.',
+  }, worker), { code: 'CONFLICT' });
   const { assignment: review } = call('POST /worker/tasks/submit', {
     task_id: taskId, attempt, outcome: 'pass', evidence: 'Private runtime detail and verified result.',
   }, worker);
@@ -127,4 +135,68 @@ test('customer requests survive restart and show only the explicitly relayed acc
   assert.deepEqual(nextPage.requests.map((request) => request.request_id), [secondRequest.request_id, requestId]);
   assert.equal(nextPage.next_cursor, null);
   assert.throws(() => call('GET /customer/requests', undefined, customer, { cursor: '4.5' }), { code: 'INVALID_FIELD' });
+});
+
+test('swarm messages are isolated by customer request, paired device and current execution attempt', async (t) => {
+  const dataDirectory = await mkdtemp(path.join(os.tmpdir(), 'agents-pc-team-swarm-access-'));
+  const accountId = 'personal-owner';
+  const board = new Board(path.join(dataDirectory, 'board.sqlite'));
+  const directory = new TeamRegistry(path.join(dataDirectory, 'registry.sqlite'), { accountId });
+  t.after(async () => {
+    directory.close();
+    board.close();
+    await rm(dataDirectory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  });
+  const workflow = createProductTaskWorkflow({ board, directory });
+  const intake = createCustomerIntakeRoutes({ board, directory, assignTask: workflow.assign,
+    closeTaskChildren: workflow.closeTaskChildren });
+  workflow.connectCustomerIntake(intake);
+  const routes = { ...workflow.routes, ...intake.routes };
+  function call(route, body, identity = first) {
+    return routes[route].handle({ body, identity });
+  }
+  function pair(agentId) {
+    const { code } = directory.issuePairingCode({});
+    const { device_id: deviceId } = directory.pair({ code, name: agentId, platform: 'windows' });
+    directory.upsertAgent({ agent_id: agentId, name: agentId, role: 'member', parent_agent_id: 'lead', device_id: deviceId });
+    return { accountId, deviceId, agentId };
+  }
+  directory.upsertAgent({ agent_id: 'lead', name: 'Lead', role: 'lead' });
+  const first = pair('first');
+  const second = pair('second');
+  const third = pair('third');
+  function createRequest(id, devices) {
+    call('POST /customer/requests', { request_id: id, message: 'Compare calculations.', collaboration_mode: 'swarm' });
+    return call('POST /team/requests/plan', {
+      customer_request_id: id,
+      tasks: devices.map(({ deviceId, agentId }) => ({ id: agentId, agent_id: agentId, expected_device_id: deviceId,
+        title: `${agentId} calculation`, brief: 'Calculate 6 × 7.', acceptance: 'Give a result.' })),
+    }).request.task_ids;
+  }
+  const [source, destination] = createRequest('same-request', [first, second]);
+  const [, unrelated] = createRequest('other-request', [second, third]);
+  const { attempt: sourceAttempt } = call('POST /worker/tasks/claim', { task_id: source });
+  const inbox = (taskId, attempt, identity) => call('POST /worker/tasks/inbox', { task_id: taskId, attempt }, identity);
+  const send = (target, changes = {}) => call('POST /worker/tasks/message', {
+    task_id: source, attempt: sourceAttempt, to_task_id: target, message_id: 'peer-note', message: 'The result is 42.',
+    ...changes,
+  });
+  assert.deepEqual(inbox(source, sourceAttempt).peers.map(({ task_id }) => task_id), [destination]);
+  assert.throws(() => send(unrelated), { code: 'CONFLICT' });
+  const sent = send(destination);
+  assert.deepEqual(send(destination), sent);
+  assert.throws(() => send(destination, { message: 'Different result.' }), { code: 'CONFLICT' });
+
+  const { attempt: destinationAttempt } = call('POST /worker/tasks/claim', { task_id: destination }, second);
+  assert.throws(() => inbox(destination, destinationAttempt), { code: 'UNAUTHORIZED' });
+  assert.deepEqual(inbox(destination, destinationAttempt, second).messages.map((message) => ({ ...message })), [{
+    id: sent.id, from_task_id: source, from_agent_id: first.agentId, message: 'The result is 42.',
+  }]);
+  board.db.prepare('UPDATE task SET lease_until = ? WHERE task_id = ?').run(Date.now() - 1, destination);
+  assert.throws(() => inbox(destination, destinationAttempt, second), { code: 'CONFLICT' });
+  assert.throws(() => send(destination, { message_id: 'after-expiry' }), { code: 'CONFLICT' });
+  const { attempt: nextAttempt } = call('POST /worker/tasks/claim', { task_id: destination }, second);
+  assert.notEqual(nextAttempt, destinationAttempt);
+  assert.deepEqual(inbox(destination, nextAttempt, second).messages, []);
+  assert.throws(() => inbox(destination, destinationAttempt, second), { code: 'CONFLICT' });
 });

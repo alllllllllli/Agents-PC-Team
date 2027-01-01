@@ -8,6 +8,8 @@ const leaseMs = 90_000;
 const MAX_EVIDENCE_BYTES = 80_000;
 const MAX_SUBAGENTS_PER_ATTEMPT = 4;
 const MAX_DEPENDENCY_EVIDENCE_CHARS = 4000;
+const MAX_DIRECT_MESSAGES_PER_ATTEMPT = 12;
+const MAX_DIRECT_MESSAGE_LENGTH = 1000;
 
 function identifier(value, field) {
   return assertNonEmptyString(value, field, 128);
@@ -55,7 +57,22 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       dependency_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
       PRIMARY KEY (task_id, dependency_id)
     );
+    CREATE TABLE IF NOT EXISTS product_swarm_message (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      from_task_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
+      from_agent_id TEXT NOT NULL,
+      from_attempt TEXT NOT NULL,
+      message_id TEXT NOT NULL,
+      to_task_id TEXT NOT NULL REFERENCES product_task_assignment(task_id),
+      to_agent_id TEXT NOT NULL,
+      to_device_id TEXT NOT NULL,
+      to_attempt TEXT,
+      message TEXT NOT NULL,
+      UNIQUE (from_attempt, message_id)
+    );
+    CREATE INDEX IF NOT EXISTS product_swarm_inbox ON product_swarm_message (to_task_id, to_attempt, id);
   `);
+  let customerIntake;
   const assignmentById = db.prepare('SELECT * FROM product_task_assignment WHERE task_id = ?');
   const insertAssignment = db.prepare(`
     INSERT INTO product_task_assignment (task_id, device_id, agent_id, runtime, state) VALUES (?, ?, ?, ?, 'assigned')
@@ -91,6 +108,19 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
   const clearMemory = db.prepare('DELETE FROM product_task_memory WHERE task_id = ?');
   const grantEvidence = db.prepare('INSERT INTO product_task_evidence_input (task_id, dependency_id) VALUES (?, ?)');
   const evidenceInputs = db.prepare('SELECT dependency_id FROM product_task_evidence_input WHERE task_id = ?');
+  const priorMessage = db.prepare(`SELECT id, to_task_id, message FROM product_swarm_message
+    WHERE from_attempt = ? AND message_id = ?`);
+  const messagesSent = db.prepare('SELECT count(*) AS total FROM product_swarm_message WHERE from_attempt = ?');
+  const insertMessage = db.prepare(`INSERT INTO product_swarm_message
+    (from_task_id, from_agent_id, from_attempt, message_id, to_task_id, to_agent_id, to_device_id, to_attempt, message)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+  const deliverPendingMessages = db.prepare(`UPDATE product_swarm_message SET to_attempt = ?
+    WHERE to_task_id = ? AND to_attempt IS NULL AND to_agent_id = ? AND to_device_id = ?`);
+  // Keep the idempotency record while making pending messages undeliverable after reassignment.
+  const discardPendingMessages = db.prepare(`UPDATE product_swarm_message SET to_attempt = ''
+    WHERE to_task_id = ? AND to_attempt IS NULL`);
+  const attemptInbox = db.prepare(`SELECT id, from_task_id, from_agent_id, message FROM product_swarm_message
+    WHERE to_task_id = ? AND to_attempt = ? ORDER BY id`);
 
   function memoryRefs(taskId) {
     return memoryForTask.all(taskId).map(({ uri }) => uri).sort();
@@ -115,6 +145,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     const refs = memoryRefs(assignment.task_id);
     if (refs.length) assignment.memory_refs = refs;
     const child = subagentByTask.get(assignment.task_id);
+    assignment.collaboration_mode = taskScope(assignment.task_id)?.collaboration_mode ?? 'captain';
     if (child) {
       return { ...assignment, task, parent_task_id: child.parent_task_id, parent_agent_id: child.parent_agent_id };
     }
@@ -163,6 +194,76 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     const task = board.getTask(assignment.task_id);
     return assignment.state === 'running' && task.lifecycle === 'working'
       && task.lease_owner === assignment.agent_id && task.lease_until > now;
+  }
+
+  function taskScope(taskId) {
+    const child = subagentByTask.get(taskId);
+    return customerIntake?.collaborationScope(child?.parent_task_id ?? taskId);
+  }
+
+  function swarmAttempt(identity, body) {
+    const row = activeAttempt(identity, body);
+    if (!leaseIsCurrent(row, Date.now())) conflict('The execution lease has expired');
+    const scope = taskScope(row.task_id);
+    if (scope?.collaboration_mode !== 'swarm') conflict('Direct messages are available only in swarm mode');
+    return { row, scope };
+  }
+
+  function eligibleSwarmPeers(row, scope) {
+    const planned = customerIntake.collaborationTasks(scope.sequence);
+    const roots = planned.length ? planned : [scope.task_id];
+    const roster = directory.roster({ accountId: directory.accountId });
+    const devices = new Set(roster.devices.map(({ device_id }) => device_id));
+    const agents = new Map(roster.agents.filter(({ role }) => role !== 'lead').map((agent) => [agent.agent_id, agent]));
+    const tasks = board.readAllTasks();
+    const now = Date.now();
+    const candidates = [];
+    for (const rootId of roots) {
+      const parent = assignmentById.get(rootId);
+      const agent = agents.get(parent.agent_id);
+      if (agent?.device_id !== parent.device_id || !devices.has(parent.device_id)) continue;
+      candidates.push(parent);
+      if (agent.role === 'member' && leaseIsCurrent(parent, now)) {
+        for (const child of openChildren(rootId)) {
+          if (child.parent_attempt === parent.attempt) candidates.push(assignmentById.get(child.task_id));
+        }
+      }
+    }
+    return candidates.filter((candidate) => candidate.task_id !== row.task_id).flatMap((candidate) => {
+      const task = board.getTask(candidate.task_id);
+      const canStart = candidate.state === 'assigned' && !TERMINAL.has(task.lifecycle) && taskReady(tasks, task)
+        && (task.lease_until === null || task.lease_until <= now || task.lease_owner === candidate.agent_id);
+      if (canStart || leaseIsCurrent(candidate, now)) return [{ candidate, title: task.title }];
+      return [];
+    });
+  }
+
+  function readSwarmInbox(identity, body) {
+    const { row, scope } = swarmAttempt(identity, body);
+    const peers = eligibleSwarmPeers(row, scope).map(({ candidate, title }) => ({
+      task_id: candidate.task_id, agent_id: candidate.agent_id, title,
+    }));
+    return { peers, messages: attemptInbox.all(row.task_id, row.attempt) };
+  }
+
+  function sendSwarmMessage(identity, body) {
+    const target = identifier(body.to_task_id, 'to_task_id');
+    const messageId = identifier(body.message_id, 'message_id');
+    const message = assertNonEmptyString(body.message, 'message', MAX_DIRECT_MESSAGE_LENGTH);
+    return board.tx(() => {
+      const { row, scope } = swarmAttempt(identity, body);
+      const prior = priorMessage.get(row.attempt, messageId);
+      if (prior) {
+        if (prior.to_task_id !== target || prior.message !== message) conflict('This message ID already has different content');
+        return { id: prior.id };
+      }
+      const peer = eligibleSwarmPeers(row, scope).find(({ candidate }) => candidate.task_id === target)?.candidate;
+      if (!peer) conflict('The destination is not an eligible peer on this request');
+      if (messagesSent.get(row.attempt).total >= MAX_DIRECT_MESSAGES_PER_ATTEMPT) conflict('The message limit has been reached');
+      const result = insertMessage.run(row.task_id, row.agent_id, row.attempt, messageId,
+        peer.task_id, peer.agent_id, peer.device_id, peer.attempt, message);
+      return { id: result.lastInsertRowid };
+    });
   }
 
   function teamRoster(identity) {
@@ -326,6 +427,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       board.claimTask(row.task_id, row.agent_id, { leaseMs, identity: null, expectedRevision: task.version });
       db.prepare(`UPDATE product_task_assignment SET state = 'running', attempt = ?, evidence_id = NULL
         WHERE task_id = ?`).run(attempt, row.task_id);
+      deliverPendingMessages.run(attempt, row.task_id, row.agent_id, row.device_id);
       return {
         assignment: view(readAssignment(row.task_id)), attempt, lease_ms: leaseMs,
         ...(dependencies.length ? { dependency_evidence: dependencies } : {}),
@@ -485,6 +587,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       if (task.lease_until > Date.now()) conflict('The previous execution lease is still active');
       closeChildren(row, 'Parent task was reassigned');
       clearMemory.run(row.task_id);
+      discardPendingMessages.run(row.task_id);
       db.prepare(`UPDATE product_task_assignment SET agent_id = ?, device_id = ?, state = 'assigned',
         attempt = NULL, evidence_id = NULL WHERE task_id = ?`).run(agentId, target.device_id, row.task_id);
       for (const uri of refs) grantMemory.run(row.task_id, uri);
@@ -549,6 +652,8 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     'POST /worker/tasks/claim': { auth: 'device', handle: ({ identity, body }) => claim(identity, body) },
     'POST /worker/tasks/heartbeat': { auth: 'device', handle: ({ identity, body }) => renew(identity, body) },
     'POST /worker/tasks/memory': { auth: 'device', handle: ({ identity, body }) => readTaskMemory(identity, body) },
+    'POST /worker/tasks/inbox': { auth: 'device', handle: ({ identity, body }) => readSwarmInbox(identity, body) },
+    'POST /worker/tasks/message': { auth: 'device', handle: ({ identity, body }) => sendSwarmMessage(identity, body) },
     'POST /worker/tasks/submit': { auth: 'device', handle: ({ identity, body }) => submit(identity, body) },
     'POST /worker/subagents/list': { auth: 'device', handle: ({ identity, body }) => listSubagents(identity, body) },
     'POST /worker/subagents/create': { auth: 'device', handle: ({ identity, body }) => createSubagent(identity, body) },
@@ -556,5 +661,6 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     'POST /worker/subagents/cancel': { auth: 'device', handle: ({ identity, body }) => cancelSubagent(identity, body) },
   };
   return { assign, routes, teamRoster, subagentsForRoster,
+    connectCustomerIntake: (intake) => { customerIntake = intake; },
     closeTaskChildren: (taskId, reason) => closeChildren(readAssignment(taskId), reason) };
 }

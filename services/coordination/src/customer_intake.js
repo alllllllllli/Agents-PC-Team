@@ -48,6 +48,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
       account_id TEXT NOT NULL,
       request_id TEXT NOT NULL,
       message TEXT NOT NULL,
+      collaboration_mode TEXT NOT NULL DEFAULT 'captain' CHECK (collaboration_mode IN ('captain', 'swarm')),
       created_at INTEGER NOT NULL,
       task_id TEXT REFERENCES product_task_assignment(task_id),
       reply TEXT,
@@ -80,8 +81,14 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
       PRIMARY KEY (request_sequence, position)
     );
   `);
+  board.tx(() => {
+    if (!db.prepare('PRAGMA table_info(product_customer_request)').all().some(({ name }) => name === 'collaboration_mode')) {
+      db.exec(`ALTER TABLE product_customer_request ADD COLUMN collaboration_mode TEXT NOT NULL DEFAULT 'captain'
+        CHECK (collaboration_mode IN ('captain', 'swarm'))`);
+    }
+  });
   const requestProjection = `
-    SELECT r.sequence, r.request_id, r.message, r.created_at, r.task_id, r.reply, r.relayed_at,
+    SELECT r.sequence, r.request_id, r.message, r.collaboration_mode, r.created_at, r.task_id, r.reply, r.relayed_at,
            a.state AS task_state, t.lifecycle AS task_lifecycle
       FROM product_customer_request r
       LEFT JOIN product_task_assignment a ON a.task_id = r.task_id
@@ -117,8 +124,8 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     ORDER BY r.sequence LIMIT ?
   `);
   const insertRequest = db.prepare(`
-    INSERT INTO product_customer_request (account_id, request_id, message, created_at)
-    VALUES (?, ?, ?, ?) ON CONFLICT (account_id, request_id) DO NOTHING
+    INSERT INTO product_customer_request (account_id, request_id, message, collaboration_mode, created_at)
+    VALUES (?, ?, ?, ?, ?) ON CONFLICT (account_id, request_id) DO NOTHING
   `);
   const linkRequest = db.prepare(`
     UPDATE product_customer_request SET task_id = ? WHERE account_id = ? AND request_id = ?
@@ -137,6 +144,13 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     INSERT INTO product_customer_plan_task (request_sequence, position, task_id) VALUES (?, ?, ?)
   `);
   const planForTask = db.prepare('SELECT request_sequence FROM product_customer_plan_task WHERE task_id = ?');
+  const collaborationScope = db.prepare(`
+    SELECT r.sequence, r.collaboration_mode, r.task_id
+    FROM product_customer_plan_task p JOIN product_customer_request r ON r.sequence = p.request_sequence
+    WHERE p.task_id = ? AND r.account_id = ?
+    UNION
+    SELECT sequence, collaboration_mode, task_id FROM product_customer_request WHERE task_id = ? AND account_id = ?
+  `);
   const readPlanTasks = db.prepare(`
     SELECT a.task_id, a.state, a.evidence_id, t.lifecycle, t.version
     FROM product_customer_plan_task p JOIN product_task_assignment a ON a.task_id = p.task_id
@@ -165,6 +179,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     return {
       request_id: row.request_id,
       message: row.message,
+      collaboration_mode: row.collaboration_mode,
       created_at: row.created_at,
       status,
       result: row.reply,
@@ -263,11 +278,15 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     requireAccount(identity);
     const requestId = assertNonEmptyString(body.request_id, 'request_id', 128);
     const message = assertNonEmptyString(body.message, 'message', 4000);
+    const mode = Object.hasOwn(body, 'collaboration_mode') ? body.collaboration_mode : 'captain';
+    if (mode !== 'captain' && mode !== 'swarm') {
+      throw new TeamError('INVALID_FIELD', 'collaboration_mode must be captain or swarm');
+    }
     return board.tx(() => {
-      insertRequest.run(accountId, requestId, message, Date.now());
+      insertRequest.run(accountId, requestId, message, mode, Date.now());
       const row = readRequest(requestId);
-      if (row.message !== message) {
-        throw new TeamError('CONFLICT', 'This request ID already has a different message');
+      if (row.message !== message || row.collaboration_mode !== mode) {
+        throw new TeamError('CONFLICT', 'This request ID already has a different message or collaboration mode');
       }
       return { request: accountView(row) };
     });
@@ -338,7 +357,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
         requireCurrentClarification(body, readClarifications.all(row.sequence).at(-1));
       }
       const { assignment } = assignTask(body, row.request_id);
-      return { request: link(row, assignment.task_id), assignment };
+      return { request: link(row, assignment.task_id), assignment: { ...assignment, collaboration_mode: row.collaboration_mode } };
     });
   }
 
@@ -452,5 +471,8 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     } },
     'POST /team/requests/relay': { auth: 'owner', handle: ({ body }) => relay(body) },
   };
-  return { routes, cancelTask };
+  return { routes, cancelTask,
+    collaborationScope: (taskId) => collaborationScope.get(taskId, accountId, taskId, accountId),
+    collaborationTasks: (sequence) => readPlanTasks.all(sequence).map(({ task_id }) => task_id),
+  };
 }
