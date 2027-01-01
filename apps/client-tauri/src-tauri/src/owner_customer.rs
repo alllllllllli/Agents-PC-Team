@@ -13,6 +13,12 @@ pub(crate) enum OwnerAction {
     Detail {
         request_id: String,
     },
+    Clarify {
+        request_id: String,
+        clarification_id: String,
+        expected_clarification_id: Option<String>,
+        question: String,
+    },
     Assign {
         customer_request_id: String,
         request_id: String,
@@ -22,6 +28,14 @@ pub(crate) enum OwnerAction {
         title: String,
         brief: String,
         acceptance: String,
+    },
+    Plan {
+        customer_request_id: String,
+        expected_clarification_id: Option<String>,
+        tasks: Vec<PlanTask>,
+    },
+    CancelPlan {
+        request_id: String,
     },
     Task {
         task_id: String,
@@ -36,6 +50,18 @@ pub(crate) enum OwnerAction {
         request_id: String,
         message: String,
     },
+}
+
+#[derive(Deserialize, serde::Serialize)]
+pub(crate) struct PlanTask {
+    id: String,
+    agent_id: String,
+    expected_device_id: String,
+    runtime: String,
+    title: String,
+    brief: String,
+    acceptance: String,
+    depends_on: Vec<String>,
 }
 
 #[derive(Deserialize, serde::Serialize)]
@@ -79,6 +105,20 @@ pub(crate) async fn owner_customer(
             query_path("/team/requests/detail", "request_id", &request_id),
             None,
         ),
+        OwnerAction::Clarify {
+            request_id,
+            clarification_id,
+            expected_clarification_id,
+            question,
+        } => (
+            "/team/requests/clarify".to_owned(),
+            Some(json!({
+                "request_id": request_id,
+                "clarification_id": clarification_id,
+                "expected_clarification_id": expected_clarification_id,
+                "question": question,
+            })),
+        ),
         OwnerAction::Assign {
             customer_request_id,
             request_id,
@@ -100,6 +140,22 @@ pub(crate) async fn owner_customer(
                 "brief": brief,
                 "acceptance": acceptance,
             })),
+        ),
+        OwnerAction::Plan {
+            customer_request_id,
+            expected_clarification_id,
+            tasks,
+        } => (
+            "/team/requests/plan".to_owned(),
+            Some(json!({
+                "customer_request_id": customer_request_id,
+                "expected_clarification_id": expected_clarification_id,
+                "tasks": tasks,
+            })),
+        ),
+        OwnerAction::CancelPlan { request_id } => (
+            "/team/requests/plan/cancel".to_owned(),
+            Some(json!({ "request_id": request_id })),
         ),
         OwnerAction::Task { task_id } => {
             (query_path("/team/tasks/detail", "task_id", &task_id), None)
