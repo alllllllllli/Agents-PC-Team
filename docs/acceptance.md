@@ -43,7 +43,11 @@ The S5 reached an isolated HTTPS listener bound to the Windows WideWired interfa
 
 The same loopback acceptance suite passed against Bun 1.5.0 and the Rust preview at `3b368c3`. It covered pairing and revocation, session index paging and batch replay, task dispatch after a crash, leases, captain and swarm flows, evidence review, customer replies, and backup restoration. The Node-to-Rust migration and rollback test preserved pairing, revocation, indexes, evidence, the customer reply, and an active lease.
 
-Direct application traffic, public-tunnel access, and bidirectional synchronization of genuine Windows and Eta session indexes remain to be verified.
+### Eta application traffic over WideWired
+
+On the S5, the isolated `a7083a8` Android 12L ARM64 acceptance build paired with the Bun coordination service at its Windows WideWired HTTPS address. The app used the test CA for that address and enforced certificate validation. The service saw the S5's WideWired address as the TCP peer. The customer request returned HTTP 200, appeared as received in Eta, and remained visible after the app was restarted without another pairing operation. The member list and session index page also loaded over the direct address.
+
+The Windows owner workflow and bidirectional session index synchronization on this direct connection, automatic route selection and fallback, and public-tunnel access remain to be verified.
 
 ## Earlier Qt Android builds
 
