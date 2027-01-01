@@ -476,6 +476,7 @@ h2 { font-size: 17px; }
 .team-page h2 { margin-bottom: 10px; }
 .team-page h2 span { color: var(--muted); font-size: 13px; margin-left: 4px; }
 .sessions-page .notice { margin-bottom: 12px; }
+.session-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 
 .data-list {
   list-style: none;

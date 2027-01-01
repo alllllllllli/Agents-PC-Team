@@ -30,4 +30,10 @@ After pairing, open **客服 → 处理需求** and enter the current owner key.
 2. When the worker submits evidence, select **刷新需求**. Review the evidence and select **通过验收** or **退回修改**. An optional note tells the worker what to change.
 3. Enter a reply in **给需求方的回复** and select **转达验收结果**. Paired devices can read the result in the original customer conversation.
 
-Use Qt to configure agents, ask a clarification, manage multi-task plans, and publish Windows local session indexes. The Eta-based Android client uses Eta's Kotlin and Compose UI.
+Use Qt to configure agents, ask a clarification, and manage multi-task plans.
+
+## Sync Windows sessions
+
+After pairing, open **会话索引** and select **扫描并同步本机会话**. The client scans the local indexes for [Codex, OpenCode, DeepSeek Harness and WorkBuddy](../../docs/session-index-sync.md#windows-sources) and publishes IDs, timestamps, and revision metadata. Session titles, transcripts, and local paths remain on Windows. An interrupted upload resumes when you select the same action again. If a source cannot be read completely, the client preserves that source's previously published sessions.
+
+**刷新** retrieves shared indexes, including Eta sessions. Choose **继续加载** if the account has more history to retrieve.

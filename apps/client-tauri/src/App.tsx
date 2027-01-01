@@ -75,6 +75,7 @@ interface Roster {
 
 interface SessionRecord {
   id: string;
+  account_id: string;
   device_id: string;
   source: string;
   source_session_id: string;
@@ -83,9 +84,16 @@ interface SessionRecord {
 }
 
 interface SessionPage {
-  changes: { record: SessionRecord }[];
+  account_id: string;
+  changes: { cursor: number; record: SessionRecord }[];
   cursor: number;
   has_more: boolean;
+}
+
+interface SessionSyncResult {
+  published: number;
+  complete_sources: string[];
+  incomplete_sources: string[];
 }
 
 const navigation = [
@@ -265,9 +273,14 @@ function App() {
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [sessionsCapped, setSessionsCapped] = useState(false);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  const [syncingSessions, setSyncingSessions] = useState(false);
+  const [sessionSyncResult, setSessionSyncResult] = useState<SessionSyncResult>();
+  const [sessionSyncError, setSessionSyncError] = useState("");
   const [readErrors, setReadErrors] = useState<Partial<Record<Page, string>>>({});
   const [reading, setReading] = useState<Partial<Record<Page, boolean>>>({});
   const accountGeneration = useRef(0);
+  const sessionIndex = useRef({ cursor: 0, records: new Map<string, SessionRecord>() });
+  const sessionSyncInFlight = useRef(false);
   const readInFlight = useRef(new Map<Page, number>());
   const olderReadInFlight = useRef<number | null>(null);
   const pagingStarted = useRef(false);
@@ -326,11 +339,14 @@ function App() {
     setSessions([]);
     setSessionsCapped(false);
     setSessionsLoaded(false);
+    sessionIndex.current = { cursor: 0, records: new Map() };
+    setSessionSyncResult(undefined);
+    setSessionSyncError("");
   }
 
   async function pair(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (connectionBusy || restoringPairing || sendInFlight.current) return;
+    if (connectionBusy || restoringPairing || sendInFlight.current || sessionSyncInFlight.current) return;
     const target = endpoint.trim();
     setConnectionBusy(true);
     setConnectionError("");
@@ -352,7 +368,7 @@ function App() {
   }
 
   async function disconnect() {
-    if (connectionBusy || restoringPairing || sendInFlight.current) return;
+    if (connectionBusy || restoringPairing || sendInFlight.current || sessionSyncInFlight.current) return;
     setConnectionBusy(true);
     setConnectionError("");
     try {
@@ -403,6 +419,7 @@ function App() {
 
   const refresh = useCallback(async (target: Page, silent = false) => {
     if (!device || target === "connection") return;
+    if (target === "sessions" && sessionSyncInFlight.current) return;
     const generation = accountGeneration.current;
     if (readInFlight.current.get(target) === generation) return;
     readInFlight.current.set(target, generation);
@@ -437,22 +454,28 @@ function App() {
         const response = await invoke<Roster>("team_roster");
         if (accountGeneration.current === generation) setRoster(response);
       } else {
-        const records = new Map<string, SessionRecord>();
-        let cursor = 0;
-        let hasMore = false;
-        for (let turn = 0; turn < 20; turn += 1) {
+        const { records, cursor: previousCursor } = sessionIndex.current;
+        let cursor = previousCursor;
+        let hasMore = true;
+        for (let turn = 0; turn < 20 && hasMore; turn += 1) {
           const response = await invoke<SessionPage>("list_sessions", { cursor });
           if (accountGeneration.current !== generation) return;
+          const last = response.changes[response.changes.length - 1]?.cursor ?? cursor;
+          if (response.account_id !== device.accountId
+              || !Number.isSafeInteger(response.cursor)
+              || last !== response.cursor
+              || response.changes.some((change, i) => change.cursor !== cursor + i + 1)
+              || response.changes.some(({ record }) => record.account_id !== device.accountId)
+              || (response.has_more && response.cursor <= cursor)) {
+            throw new Error("服务返回了无效的会话索引页，请重试。");
+          }
           for (const { record } of response.changes) {
             if (record.deleted) records.delete(record.id);
             else records.set(record.id, record);
           }
-          hasMore = response.has_more;
-          if (!hasMore) break;
-          if (!Number.isSafeInteger(response.cursor) || response.cursor <= cursor) {
-            throw new Error("会话索引分页没有前进，请重试。");
-          }
           cursor = response.cursor;
+          sessionIndex.current.cursor = cursor;
+          hasMore = response.has_more;
         }
         if (accountGeneration.current === generation) {
           setSessions([...records.values()].sort((a, b) => b.source_updated_at - a.source_updated_at));
@@ -462,6 +485,9 @@ function App() {
       }
     } catch (error) {
       if (accountGeneration.current === generation && !silent) {
+        if (target === "sessions") {
+          setSessions([...sessionIndex.current.records.values()].sort((a, b) => b.source_updated_at - a.source_updated_at));
+        }
         setReadErrors((prior) => ({ ...prior, [target]: messageForError(error) }));
       }
     } finally {
@@ -473,6 +499,27 @@ function App() {
       }
     }
   }, [device]);
+
+  async function syncSessions() {
+    if (!device || connectionBusy || readInFlight.current.has("sessions") || sessionSyncInFlight.current) return;
+    const generation = accountGeneration.current;
+    sessionSyncInFlight.current = true;
+    setSyncingSessions(true);
+    setSessionSyncResult(undefined);
+    setSessionSyncError("");
+    try {
+      const outcome = await invoke<SessionSyncResult>("sync_local_sessions");
+      if (accountGeneration.current !== generation) return;
+      setSessionSyncResult(outcome);
+    } catch (error) {
+      if (accountGeneration.current === generation) setSessionSyncError(messageForError(error));
+      return;
+    } finally {
+      sessionSyncInFlight.current = false;
+      setSyncingSessions(false);
+    }
+    await refresh("sessions");
+  }
 
   useEffect(() => {
     let active = true;
@@ -619,7 +666,8 @@ function App() {
                 {ownerDeskOpen ? "返回对话" : "处理需求"}
               </button>}
             {device && page !== "connection" && !ownerDeskOpen &&
-              <button className="text-button" type="button" onClick={() => void refresh(page)} disabled={readBusy}>
+              <button className="text-button" type="button" onClick={() => void refresh(page)}
+                disabled={readBusy || (page === "sessions" && syncingSessions)}>
                 <Icon name="refresh" /><span>{readBusy ? "刷新中" : "刷新"}</span>
               </button>}
           </div>
@@ -652,11 +700,11 @@ function App() {
               {connectionError && <p className="notice" role="alert">{connectionError}</p>}
               <div className="connection-actions">
                 <button className="primary" type="submit"
-                  disabled={connectionBusy || restoringPairing || sendBusy || !endpoint.trim() || !name.trim() || !code.trim()}>
+                  disabled={connectionBusy || restoringPairing || sendBusy || syncingSessions || !endpoint.trim() || !name.trim() || !code.trim()}>
                   {device ? "重新配对" : "配对设备"}
                 </button>
                 {(device || savedPairingError) && <button className="secondary" type="button" onClick={() => void disconnect()}
-                  disabled={connectionBusy || restoringPairing || sendBusy}>{device ? "断开连接" : "清除保存的配对"}</button>}
+                  disabled={connectionBusy || restoringPairing || sendBusy || syncingSessions}>{device ? "断开连接" : "清除保存的配对"}</button>}
               </div>
             </form>
             <PairingCodeForm key={endpoint} endpoint={endpoint} disabled={connectionBusy || restoringPairing} />
@@ -775,8 +823,28 @@ function App() {
         </div>}
 
         {page === "sessions" && device && <div className="page-content sessions-page">
+          <div className="session-actions">
+            <button className="secondary" type="button" onClick={() => void syncSessions()} disabled={syncingSessions || readBusy}>
+              {syncingSessions ? "正在同步" : "扫描并同步本机会话"}
+            </button>
+            {sessionsCapped && <button className="secondary" type="button" onClick={() => void refresh("sessions")}
+              disabled={syncingSessions || readBusy}>继续加载</button>}
+            {readError && <button className="secondary" type="button" onClick={() => {
+              sessionIndex.current = { cursor: 0, records: new Map() };
+              setSessions([]);
+              setSessionsLoaded(false);
+              setSessionsCapped(false);
+              void refresh("sessions");
+            }} disabled={syncingSessions || readBusy}>重新载入索引</button>}
+          </div>
+          {sessionSyncResult && <p role="status" className="muted">
+            {sessionSyncResult.published ? `已同步 ${sessionSyncResult.published} 条索引变更。` : "没有新的索引变更。"}
+            {!sessionSyncResult.complete_sources.length && !sessionSyncResult.incomplete_sources.length && "未在本机找到支持的会话来源。"}
+            {sessionSyncResult.incomplete_sources.length > 0 &&
+              `${sessionSyncResult.incomplete_sources.map((source) => sourceLabels[source] ?? source).join("、")} 未能完整读取，已保留以前同步的会话。`}
+          </p>}
+          {sessionSyncError && <p className="notice" role="alert">{sessionSyncError} 可以再次同步以继续上传。</p>}
           {sessionsLoaded && <>
-            {sessionsCapped && <p className="notice" role="status">已显示本次检索到的会话索引。</p>}
             {sessions.length ? <ul className="data-list">
               {sessions.map((record) =>
                 <li key={record.id}>

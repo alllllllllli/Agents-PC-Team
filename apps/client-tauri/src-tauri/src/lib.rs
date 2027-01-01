@@ -8,6 +8,9 @@ use tauri::State;
 #[cfg(windows)]
 mod credential_store;
 mod owner_customer;
+mod session_index;
+mod session_journal;
+mod session_scan;
 
 type Reply<T> = Result<T, String>;
 
@@ -158,14 +161,7 @@ impl Coordination {
     }
 
     async fn paired_request(&self, path: &str, body: Option<Value>) -> Reply<Value> {
-        let session = self
-            .connection
-            .lock()
-            .map_err(|_| "无法读取配对状态。")?
-            .as_ref()
-            .map_err(Clone::clone)?
-            .clone()
-            .ok_or("请先配对此设备。")?;
+        let session = self.paired_connection()?;
         self.request(
             &session.endpoint,
             path,
@@ -173,6 +169,16 @@ impl Coordination {
             body,
         )
         .await
+    }
+
+    fn paired_connection(&self) -> Reply<Connection> {
+        self.connection
+            .lock()
+            .map_err(|_| "无法读取配对状态。")?
+            .as_ref()
+            .map_err(Clone::clone)?
+            .clone()
+            .ok_or_else(|| "请先配对此设备。".to_owned())
     }
 
     async fn health(&self, origin: &Url) -> Reply<Health> {
@@ -333,6 +339,14 @@ async fn list_sessions(state: State<'_, Coordination>, cursor: Option<u64>) -> R
 }
 
 #[tauri::command]
+async fn sync_local_sessions(
+    app: tauri::AppHandle,
+    state: State<'_, Coordination>,
+) -> Reply<session_index::SyncResult> {
+    session_index::sync_local_sessions(app, &state).await
+}
+
+#[tauri::command]
 async fn send_request(
     state: State<'_, Coordination>,
     message: String,
@@ -389,6 +403,7 @@ pub fn run() {
             list_requests,
             get_request,
             list_sessions,
+            sync_local_sessions,
             send_request,
             answer_request
         ])
