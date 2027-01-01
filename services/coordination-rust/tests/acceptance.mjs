@@ -355,6 +355,29 @@ async function checkSessionSync(desktop, phone) {
   return request('/session-index/changes?cursor=0', { headers: phoneHeaders });
 }
 
+async function checkCustomerHistory(desktop, phone, oldest) {
+  const written = [];
+  for (let index = 1; index <= 31; index += 1) {
+    const body = { request_id: `history-${index}`, message: `History request ${index}` };
+    const { request: created } = await request('/customer/requests', { headers: deviceHeaders(phone), body });
+    written.unshift(created.request_id);
+  }
+
+  const headers = deviceHeaders(desktop);
+  const latest = await request('/customer/requests', { headers });
+  assert.deepEqual(latest.requests.map(({ request_id }) => request_id), written.slice(0, 30));
+  assert.ok(Number.isSafeInteger(latest.next_cursor) && latest.next_cursor > 0);
+
+  const older = await request(`/customer/requests?cursor=${latest.next_cursor}`, { headers });
+  assert.equal(older.requests[0].request_id, written[30]);
+  assert.deepEqual(older.requests.at(-1), oldest);
+  assert.equal(older.next_cursor, null);
+  const ids = [...latest.requests, ...older.requests].map(({ request_id }) => request_id);
+  assert.equal(new Set(ids).size, ids.length);
+  const invalid = await request('/customer/requests?cursor=0', { headers, status: 400 });
+  assert.equal(invalid.error.code, 'INVALID_FIELD');
+}
+
 async function checkSwarm(phone, worker, secondWorker) {
   const phoneHeaders = deviceHeaders(phone);
   const firstHeaders = deviceHeaders(worker);
@@ -558,6 +581,8 @@ try {
   assert.deepEqual(await customerDetail(intake.request_id, phone), completed);
   assert.deepEqual(await request('/session-index/changes?cursor=0', { headers: phoneHeaders }), sessions);
   console.log(`${initialImplementation}: backup restore kept pairing, revocation, indexes, evidence, and customer reply.`);
+  await checkCustomerHistory(desktop, phone, completed.request);
+  console.log(`${initialImplementation}: customer history pages returned newest to oldest without duplicates.`);
 } finally {
   await killService();
   const createdDirectory = await realpath(root);
