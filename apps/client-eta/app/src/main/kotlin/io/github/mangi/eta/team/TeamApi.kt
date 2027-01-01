@@ -110,7 +110,12 @@ internal class TeamApi {
                 if (body != null) post(body.toString().toRequestBody(jsonType))
             }
             .build()
-        val call = (if (url.isHttps) client else debugLocalClient).newCall(request)
+        val requestClient = when {
+            request.method == "GET" -> if (url.isHttps) readClient else debugLocalReadClient
+            url.isHttps -> client
+            else -> debugLocalClient
+        }
+        val call = requestClient.newCall(request)
         continuation.invokeOnCancellation { call.cancel() }
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) {
@@ -160,7 +165,10 @@ internal class TeamApi {
             .retryOnConnectionFailure(false)
             .callTimeout(15, TimeUnit.SECONDS)
             .build()
+        // Reads can recover from a pooled connection closed by the service between calls.
+        val readClient by lazy { client.newBuilder().retryOnConnectionFailure(true).build() }
         val debugLocalClient by lazy { client.newBuilder().proxy(Proxy.NO_PROXY).build() }
+        val debugLocalReadClient by lazy { readClient.newBuilder().proxy(Proxy.NO_PROXY).build() }
 
         fun parseAddress(address: String): HttpUrl {
             val input = address.trim()
