@@ -35,7 +35,15 @@ The Eta app created a test chat through its normal chat screen and published its
 
 A separate disconnect test verified that the updated Eta client recovered from a dropped read and replayed a previously accepted upload after a lost response without creating another record.
 
-Direct LAN, public-tunnel access, and bidirectional synchronization of genuine Windows and Eta session indexes remain to be verified.
+### WideWired direct HTTPS probe
+
+The S5 reached an isolated HTTPS listener bound to the Windows WideWired interface. The Android probe validated the test CA and the Windows address in the certificate, negotiated TLS 1.3, and received HTTP 200. The listener saw the S5's WideWired address as the TCP peer. ADB launched the probe on the phone, and the HTTPS connection went through the WideWired interface. The listener and test certificates were removed after the probe.
+
+### Coordination contract checks
+
+The same loopback acceptance suite passed against Bun 1.5.0 and the Rust preview at `3b368c3`. It covered pairing and revocation, session index paging and batch replay, task dispatch after a crash, leases, captain and swarm flows, evidence review, customer replies, and backup restoration. The Node-to-Rust migration and rollback test preserved pairing, revocation, indexes, evidence, the customer reply, and an active lease.
+
+Direct application traffic, public-tunnel access, and bidirectional synchronization of genuine Windows and Eta session indexes remain to be verified.
 
 ## Earlier Qt Android builds
 
