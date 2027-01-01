@@ -57,6 +57,12 @@ The isolated ARM64 test build `d5e72ef` paired through a configured HTTPS hostna
 
 Closing the direct listener left the configured route available. Eta read the customer queue and refreshed its heartbeat through that route. After reopening the listener and allowing a discovery interval, Eta validated the direct route again and returned to it without pairing again. Each recorded app request returned HTTP 200. The temporary ADB reverse entry was removed after the test.
 
+### Windows automatic local route
+
+The Tauri debug build from `52cfcc8` paired against a configured HTTPS hostname using an isolated service and a local test proxy. The application validated the same coordination instance with the original TLS hostname, switched to the WideWired address, and displayed the local route. The server recorded the roster request on that route.
+
+The application refreshed the roster through the configured endpoint when the WideWired listener was stopped and switched back after the listener was restored. The request logs and route label matched during both transitions. This run used the debug client and an isolated network fixture.
+
 ## Earlier Qt Android builds
 
 Use the Windows Release client and Android ARM64 test APK built from the same Git checkpoint. Record the checkpoint, the SHA-256 of both packages, the two client devices, the worker runtime, and whether the endpoint is a local test service or the dedicated Sakura HTTPS deployment.
