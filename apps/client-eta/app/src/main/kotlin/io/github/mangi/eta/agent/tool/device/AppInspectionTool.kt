@@ -10,6 +10,7 @@ import org.json.JSONObject
 
 /** 包详情通过当前用户的 PackageManager 读取，权限列表单独分页。 */
 internal class AppInspectionTool(private val context: Context) {
+    @Suppress("DEPRECATION")
     fun inspect(args: JSONObject): JSONObject {
         val userId = DeviceToolContract.appUserId(context)
         DeviceToolContract.userScopeError(args, userId)?.let { return it }
@@ -24,9 +25,10 @@ internal class AppInspectionTool(private val context: Context) {
         }
         val manager = context.packageManager
         val info = try {
-            manager.getPackageInfo(packageName, PackageManager.PackageInfoFlags.of(
-                (PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS).toLong(),
-            ))
+            manager.getPackageInfo(
+                packageName,
+                PackageManager.GET_PERMISSIONS or PackageManager.MATCH_DISABLED_COMPONENTS,
+            )
         } catch (_: PackageManager.NameNotFoundException) {
             val allVisible = context.checkSelfPermission(Manifest.permission.QUERY_ALL_PACKAGES) == PackageManager.PERMISSION_GRANTED
             return DeviceToolContract.failure(
