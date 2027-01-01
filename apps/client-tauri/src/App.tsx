@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { OwnerDesk } from "./OwnerDesk";
+import { SetupGuide } from "./SetupGuide";
 import "./App.css";
 
 type Page = "chat" | "team" | "sessions" | "connection";
@@ -251,6 +252,7 @@ function PairingCodeForm({ endpoint, disabled }: { endpoint: string; disabled: b
 function App() {
   const [page, setPage] = useState<Page>("chat");
   const [ownerDeskOpen, setOwnerDeskOpen] = useState(false);
+  const [setupGuideOpen, setSetupGuideOpen] = useState(false);
   const [endpoint, setEndpoint] = useState("http://127.0.0.1:13090");
   const [pairedEndpoint, setPairedEndpoint] = useState("");
   const [device, setDevice] = useState<Device>();
@@ -294,6 +296,7 @@ function App() {
   const selected = requests.find((request) => request.request_id === selectedId);
   const readError = readErrors[page];
   const readBusy = reading[page];
+  const showingSetupGuide = page === "chat" && !restoringPairing && (!device || setupGuideOpen);
   const clarifications = selected?.clarifications ?? [];
   const lastClarification = clarifications[clarifications.length - 1];
   const pendingClarification = selected?.status === "needs_clarification" && !lastClarification?.answer
@@ -323,6 +326,7 @@ function App() {
   function resetWorkspace() {
     accountGeneration.current += 1;
     setOwnerDeskOpen(false);
+    setSetupGuideOpen(false);
     pendingRequest.current = undefined;
     olderReadInFlight.current = null;
     pagingStarted.current = false;
@@ -356,6 +360,7 @@ function App() {
       resetWorkspace();
       setDevice(paired.device);
       setPairedEndpoint(paired.endpoint);
+      if (endpoint !== paired.endpoint) setService(undefined);
       setEndpoint(paired.endpoint);
       setName(paired.device.name);
       setSavedPairingError(false);
@@ -576,6 +581,7 @@ function App() {
     if (page === target) return;
     setPage(target);
     setOwnerDeskOpen(false);
+    setSetupGuideOpen(false);
   }
 
   function selectRequest(id: string) {
@@ -661,19 +667,24 @@ function App() {
         <header className="topbar">
           <h1>{navigation.find(({ id }) => id === page)?.label}</h1>
           <div className="owner-actions">
-            {device && page === "chat" &&
+            {device && page === "chat" && !ownerDeskOpen &&
+              <button className="text-button" type="button" onClick={() => setSetupGuideOpen(!setupGuideOpen)}>
+                {showingSetupGuide ? "返回对话" : "配置助手"}
+              </button>}
+            {device && page === "chat" && !showingSetupGuide &&
               <button className="text-button" type="button" aria-pressed={ownerDeskOpen}
                 onClick={() => setOwnerDeskOpen(!ownerDeskOpen)}>
                 {ownerDeskOpen ? "返回对话" : "处理需求"}
               </button>}
-            {device && page !== "connection" && !ownerDeskOpen &&
+            {device && page !== "connection" && !ownerDeskOpen && !showingSetupGuide &&
               <button className="text-button" type="button" onClick={() => void refresh(page)}
                 disabled={readBusy || (page === "sessions" && syncingSessions)}>
                 <Icon name="refresh" /><span>{readBusy ? "刷新中" : "刷新"}</span>
               </button>}
           </div>
         </header>
-        {readError && page !== "connection" && !ownerDeskOpen && <p className="notice page-notice" role="alert">{readError}</p>}
+        {readError && page !== "connection" && !ownerDeskOpen && !showingSetupGuide &&
+          <p className="notice page-notice" role="alert">{readError}</p>}
 
         {page === "connection" &&
           <div className="page-content connection-page">
@@ -711,17 +722,22 @@ function App() {
             <PairingCodeForm key={endpoint} endpoint={endpoint} disabled={connectionBusy || restoringPairing} />
           </div>}
 
-        {page !== "connection" && !device && <EmptyState icon={page} title={restoringPairing ? "正在恢复配对" : "先配对设备"}>
+        {page !== "connection" && !device && !showingSetupGuide && <EmptyState icon={page} title={restoringPairing ? "正在恢复配对" : "先配对设备"}>
           {!restoringPairing && <>
             <p>连接协调服务后，就可以提交需求和查看团队。</p>
             <button className="primary" type="button" onClick={() => navigate("connection")}>连接设置 <Icon name="arrow" /></button>
           </>}
         </EmptyState>}
 
+        {showingSetupGuide && <SetupGuide endpoint={endpoint} paired={Boolean(device)} connectionBusy={connectionBusy}
+          serviceAvailable={Boolean(service)} connectionError={connectionError} onCheck={() => void checkConnection()}
+          onOpenConnection={() => navigate("connection")} onOpenTeam={() => navigate("team")}
+          onOpenSessions={() => navigate("sessions")} />}
+
         {page === "chat" && device && ownerDeskOpen &&
           <OwnerDesk key={device.deviceId} deviceId={device.deviceId} endpoint={pairedEndpoint} formatError={messageForError} />}
 
-        {page === "chat" && device && !ownerDeskOpen &&
+        {page === "chat" && device && !ownerDeskOpen && !showingSetupGuide &&
           <div className="chat-layout">
             <section className="history" aria-label="需求历史">
               <button className="secondary" type="button" disabled={sendBusy} onClick={() => { selectRequest(""); chatInput.current?.focus(); }}>

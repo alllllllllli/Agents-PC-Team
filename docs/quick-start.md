@@ -4,7 +4,7 @@ Start a personal team on a Windows PC, then pair your Android client to the same
 
 The Windows Tauri client places navigation in a sidebar on wide windows and along the bottom on narrow screens. In Qt, set the appearance under **设置 → 外观**. The Android team workspace opens from **设置 → Agents-PC Team** and follows Eta's appearance settings.
 
-In the Qt client, open **客服 → 配置助手** for the built-in setup guide. It opens automatically on an unpaired device and works without a model account. Use it to check the coordination service, open pairing, configure your team roster, and find the session index. Enter your owner key and one-time pairing codes in the setup dialogs.
+In the Windows clients, open **客服 → 配置助手** for the built-in setup guide. It opens automatically on an unpaired device and works without a model account. Use it to check the coordination service, open pairing, configure your team roster, and find the session index. Enter your owner key and one-time pairing codes in connection settings. For a public connection through Sakura FRP, see the [Sakura FRP setup](connectivity.md).
 
 ## Start the service and pair Windows
 
