@@ -294,6 +294,8 @@ h2 { font-size: 17px; }
 
 .history-list button:hover, .history-list button[aria-pressed="true"] { background: var(--selection); }
 
+.history-list .load-older { color: var(--muted); font-size: 12px; }
+
 .history-list strong, .history-list small {
   display: block;
   text-overflow: ellipsis;

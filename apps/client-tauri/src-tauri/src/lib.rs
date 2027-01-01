@@ -152,7 +152,11 @@ async fn pair_device(
 ) -> Reply<Device> {
     let endpoint = coordination_origin(&endpoint)?;
     let name = name.trim();
-    if name.is_empty() || name.chars().count() > 64 || code.trim().is_empty() || code.len() > 128 {
+    if name.is_empty()
+        || name.encode_utf16().count() > 120
+        || code.trim().is_empty()
+        || code.len() > 128
+    {
         return Err("请输入设备名称和有效的配对码。".to_owned());
     }
     state.health(&endpoint).await?;
@@ -186,8 +190,32 @@ async fn team_roster(state: State<'_, Coordination>) -> Reply<Value> {
 }
 
 #[tauri::command]
-async fn list_requests(state: State<'_, Coordination>) -> Reply<Value> {
-    state.paired_request("/customer/requests", None).await
+async fn list_requests(state: State<'_, Coordination>, cursor: Option<u64>) -> Reply<Value> {
+    let path = match cursor {
+        Some(cursor) => format!("/customer/requests?cursor={cursor}"),
+        None => "/customer/requests".to_owned(),
+    };
+    state.paired_request(&path, None).await
+}
+
+#[tauri::command]
+async fn get_request(state: State<'_, Coordination>, request_id: String) -> Reply<Value> {
+    let mut url = Url::parse("http://localhost/customer/requests/detail").expect("static URL");
+    url.query_pairs_mut().append_pair("request_id", &request_id);
+    let path = format!(
+        "{}?{}",
+        url.path(),
+        url.query().expect("appended query pair")
+    );
+    state.paired_request(&path, None).await
+}
+
+#[tauri::command]
+async fn heartbeat(state: State<'_, Coordination>) -> Reply<()> {
+    state
+        .paired_request("/devices/heartbeat", Some(json!({})))
+        .await?;
+    Ok(())
 }
 
 #[tauri::command]
@@ -247,8 +275,10 @@ pub fn run() {
             check_service,
             pair_device,
             disconnect,
+            heartbeat,
             team_roster,
             list_requests,
+            get_request,
             list_sessions,
             send_request,
             answer_request

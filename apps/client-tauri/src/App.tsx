@@ -35,6 +35,11 @@ interface CustomerRequest {
   clarifications?: Clarification[];
 }
 
+interface CustomerPage {
+  requests: CustomerRequest[];
+  next_cursor: number | null;
+}
+
 interface TeamDevice {
   device_id: string;
   name: string;
@@ -68,9 +73,8 @@ interface SessionRecord {
 
 interface SessionPage {
   changes: { record: SessionRecord }[];
-  cursor?: number;
-  next_cursor?: number;
-  has_more?: boolean;
+  cursor: number;
+  has_more: boolean;
 }
 
 const navigation = [
@@ -188,6 +192,8 @@ function App() {
   const [draft, setDraft] = useState("");
   const [answer, setAnswer] = useState("");
   const [requests, setRequests] = useState<CustomerRequest[]>([]);
+  const [olderCursor, setOlderCursor] = useState<number | null>(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
   const [selectedId, setSelectedId] = useState("");
   const [requestError, setRequestError] = useState("");
   const [sendBusy, setSendBusy] = useState(false);
@@ -199,8 +205,11 @@ function App() {
   const [reading, setReading] = useState<Partial<Record<Page, boolean>>>({});
   const accountGeneration = useRef(0);
   const readInFlight = useRef(new Map<Page, number>());
+  const olderReadInFlight = useRef<number | null>(null);
+  const pagingStarted = useRef(false);
   const sendInFlight = useRef(false);
   const requestVersion = useRef(0);
+  const selectedRequestId = useRef("");
   const pendingRequest = useRef<{ id: string; key: string } | undefined>(undefined);
   const chatInput = useRef<HTMLTextAreaElement>(null);
 
@@ -236,13 +245,18 @@ function App() {
   function resetWorkspace() {
     accountGeneration.current += 1;
     pendingRequest.current = undefined;
+    olderReadInFlight.current = null;
+    pagingStarted.current = false;
     setReading({});
     setReadErrors({});
     setRequestError("");
     setDraft("");
     setAnswer("");
     setSelectedId("");
+    selectedRequestId.current = "";
     setRequests([]);
+    setOlderCursor(null);
+    setLoadingOlder(false);
     setRoster(undefined);
     setSessions([]);
     setSessionsCapped(false);
@@ -286,6 +300,38 @@ function App() {
     }
   }
 
+  async function loadOlderRequests() {
+    if (!device || olderCursor === null || olderReadInFlight.current !== null) return;
+    const generation = accountGeneration.current;
+    const cursor = olderCursor;
+    olderReadInFlight.current = generation;
+    pagingStarted.current = true;
+    setLoadingOlder(true);
+    setReadErrors((prior) => ({ ...prior, chat: "" }));
+    try {
+      const response = await invoke<CustomerPage>("list_requests", { cursor });
+      if (accountGeneration.current !== generation) return;
+      if (response.next_cursor !== null
+          && (!Number.isSafeInteger(response.next_cursor) || response.next_cursor <= 0 || response.next_cursor >= cursor)) {
+        throw new Error("客服历史分页没有前进，请重试。");
+      }
+      setRequests((prior) => {
+        const existing = new Set(prior.map((request) => request.request_id));
+        return [...prior, ...response.requests.filter((request) => !existing.has(request.request_id))];
+      });
+      setOlderCursor(response.next_cursor);
+    } catch (error) {
+      if (accountGeneration.current === generation) {
+        setReadErrors((prior) => ({ ...prior, chat: messageForError(error) }));
+      }
+    } finally {
+      if (olderReadInFlight.current === generation) {
+        olderReadInFlight.current = null;
+        setLoadingOlder(false);
+      }
+    }
+  }
+
   const refresh = useCallback(async (target: Page, silent = false) => {
     if (!device || target === "connection") return;
     const generation = accountGeneration.current;
@@ -298,12 +344,25 @@ function App() {
     try {
       if (target === "chat") {
         const version = requestVersion.current;
-        const response = await invoke<{ requests: CustomerRequest[] }>("list_requests");
+        const response = await invoke<CustomerPage>("list_requests");
         if (accountGeneration.current === generation && requestVersion.current === version) {
+          const current = new Set(response.requests.map((request) => request.request_id));
           setRequests((prior) => {
-            const current = new Set(response.requests.map((request) => request.request_id));
             return [...response.requests, ...prior.filter((request) => !current.has(request.request_id))];
           });
+          if (!pagingStarted.current) {
+            setOlderCursor((prior) => {
+              if (prior === null || response.next_cursor === null) return response.next_cursor ?? prior;
+              return Math.min(prior, response.next_cursor);
+            });
+          }
+          const selected = selectedRequestId.current;
+          if (selected && !current.has(selected)) {
+            const { request } = await invoke<{ request: CustomerRequest }>("get_request", { requestId: selected });
+            if (accountGeneration.current === generation && requestVersion.current === version) {
+              setRequests((prior) => prior.map((item) => item.request_id === selected ? request : item));
+            }
+          }
         }
       } else if (target === "team") {
         const response = await invoke<Roster>("team_roster");
@@ -319,10 +378,12 @@ function App() {
             if (record.deleted) records.delete(record.id);
             else records.set(record.id, record);
           }
-          hasMore = response.has_more === true;
-          const nextCursor = response.cursor ?? response.next_cursor;
-          if (!hasMore || nextCursor === undefined || nextCursor <= cursor) break;
-          cursor = nextCursor;
+          hasMore = response.has_more;
+          if (!hasMore) break;
+          if (!Number.isSafeInteger(response.cursor) || response.cursor <= cursor) {
+            throw new Error("会话索引分页没有前进，请重试。");
+          }
+          cursor = response.cursor;
         }
         if (accountGeneration.current === generation) {
           setSessions([...records.values()].sort((a, b) => b.source_updated_at - a.source_updated_at));
@@ -351,12 +412,33 @@ function App() {
     return () => window.clearInterval(timer);
   }, [device, page, refresh]);
 
+  useEffect(() => {
+    if (!device || connectionBusy) return;
+    let timer: number;
+    let stopped = false;
+    const sendHeartbeat = async () => {
+      try {
+        await invoke("heartbeat");
+      } catch {
+        // Let the service mark the device offline while the connection is unavailable.
+      } finally {
+        if (!stopped) timer = window.setTimeout(() => void sendHeartbeat(), 20_000);
+      }
+    };
+    void sendHeartbeat();
+    return () => {
+      stopped = true;
+      window.clearTimeout(timer);
+    };
+  }, [device, connectionBusy]);
+
   function navigate(target: Page) {
     if (page === target) return;
     setPage(target);
   }
 
   function selectRequest(id: string) {
+    selectedRequestId.current = id;
     setSelectedId(id);
     setAnswer("");
     setRequestError("");
@@ -463,7 +545,7 @@ function App() {
               </p>}
               <label htmlFor="device-name">设备名称</label>
               <input id="device-name" value={name} onChange={(event) => setName(event.currentTarget.value)}
-                placeholder="例如：工作电脑" maxLength={64} required disabled={connectionBusy} />
+                placeholder="例如：工作电脑" maxLength={120} required disabled={connectionBusy} />
               <label htmlFor="pairing-code">一次性配对码</label>
               <input id="pairing-code" type="password" value={code} onChange={(event) => setCode(event.currentTarget.value)}
                 autoComplete="one-time-code" maxLength={128} required disabled={connectionBusy} />
@@ -499,6 +581,10 @@ function App() {
                     <small>{statuses[request.status] ?? request.status} · {modeLabels[request.collaboration_mode]}</small>
                   </button>
                 ))}
+                {olderCursor !== null &&
+                  <button className="load-older" type="button" onClick={() => void loadOlderRequests()} disabled={loadingOlder}>
+                    {loadingOlder ? "加载中…" : "加载更早的需求"}
+                  </button>}
               </div>
             </section>
             <section className="conversation" aria-label="客服对话">
