@@ -191,6 +191,54 @@ async function assertDeviceRestored(device, name) {
   assert.equal(identity.presence, 'online');
 }
 
+async function checkClarification(intake, phone) {
+  const headers = deviceHeaders(phone);
+  const clarification = {
+    request_id: intake.request_id,
+    clarification_id: 'answer-format',
+    question: 'What format should the answer use?',
+  };
+  const { question, ...answerIdentity } = clarification;
+  const body = { ...answerIdentity, answer: 'Use a decimal integer.' };
+  const nonOwner = await request('/team/requests/clarify', { headers, body: clarification, status: 401 });
+  assert.equal(nonOwner.error.code, 'UNAUTHORIZED');
+  const { request: asked } = await request('/team/requests/clarify', { body: clarification });
+  assert.equal(asked.status, 'needs_clarification');
+  const { request: pending } = await customerDetail(intake.request_id, phone);
+  assert.equal(pending.request_id, intake.request_id);
+  assert.equal(pending.status, asked.status);
+  assert.deepEqual(pending.clarifications, asked.clarifications);
+  const [round] = pending.clarifications;
+  assert.deepEqual(round, {
+    clarification_id: clarification.clarification_id,
+    question,
+    asked_at: round.asked_at,
+    answer: null,
+    answered_at: null,
+  });
+  assert.ok(Number.isSafeInteger(round.asked_at) && round.asked_at > 0);
+
+  const noDevice = await request('/customer/requests/answer', { body, status: 401 });
+  assert.equal(noDevice.error.code, 'UNAUTHORIZED');
+  const missing = await request('/customer/requests/answer', {
+    headers, body: { ...body, clarification_id: 'missing' }, status: 404,
+  });
+  assert.equal(missing.error.code, 'REQUEST_NOT_FOUND');
+  const answered = await request('/customer/requests/answer', { headers, body });
+  assert.equal(answered.request.request_id, intake.request_id);
+  assert.equal(answered.request.status, 'received');
+  const [{ answered_at: answeredAt }] = answered.request.clarifications;
+  assert.ok(Number.isSafeInteger(answeredAt) && answeredAt >= round.asked_at);
+  assert.deepEqual(answered.request.clarifications, [{ ...round, answer: body.answer, answered_at: answeredAt }]);
+  assert.deepEqual(await request('/customer/requests/answer', { headers, body }), answered);
+  const conflict = await request('/customer/requests/answer', {
+    headers, body: { ...body, answer: 'Use a fraction.' }, status: 409,
+  });
+  assert.equal(conflict.error.code, 'CONFLICT');
+  assert.deepEqual(await customerDetail(intake.request_id, phone), answered);
+  return answered.request.clarifications;
+}
+
 function sessionBatch(device, source, sourceSessionId) {
   return {
     batch_id: `batch-${source}`,
@@ -355,6 +403,7 @@ try {
   await request('/customer/requests', {
     headers: phoneHeaders, body: { ...intake, message: 'Different request with the same ID.' }, status: 409,
   });
+  const clarifications = await checkClarification(intake, phone);
   const assignment = {
     request_id: 'acceptance-assignment',
     customer_request_id: intake.request_id,
@@ -415,8 +464,9 @@ try {
   const completed = await customerDetail(intake.request_id, phone);
   assert.equal(completed.request.status, 'completed');
   assert.equal(completed.request.result, reply.message);
+  assert.deepEqual(completed.request.clarifications, clarifications);
   await checkSwarm(phone, worker, secondWorker);
-  console.log(`${initialImplementation}: pairing, session sync, dispatch after crash, leases, captain and swarm flows passed.`);
+  console.log(`${initialImplementation}: pairing, session sync, clarification, dispatch after crash, leases, captain and swarm flows passed.`);
 
   // Keep stopped SQLite databases and WAL files together for recovery.
   await killService();

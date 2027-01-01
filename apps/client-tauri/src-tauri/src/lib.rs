@@ -214,6 +214,23 @@ async fn send_request(
     state.paired_request("/customer/requests", Some(body)).await
 }
 
+#[tauri::command]
+async fn answer_request(
+    state: State<'_, Coordination>,
+    request_id: String,
+    clarification_id: String,
+    answer: String,
+) -> Reply<Value> {
+    let body = json!({
+        "request_id": request_id,
+        "clarification_id": clarification_id,
+        "answer": answer,
+    });
+    state
+        .paired_request("/customer/requests/answer", Some(body))
+        .await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let client = Client::builder()
@@ -233,7 +250,8 @@ pub fn run() {
             team_roster,
             list_requests,
             list_sessions,
-            send_request
+            send_request,
+            answer_request
         ])
         .run(tauri::generate_context!())
         .expect("failed to start Agents-PC Team");
