@@ -28,7 +28,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{
     api::{ApiError, require_token, success},
-    devices::Devices,
+    devices::{Devices, Identity},
     network::LocalNetwork,
     sessions::Sessions,
     workflow::Workflow,
@@ -43,6 +43,72 @@ struct Service {
     read: [u8; 32],
     address: SocketAddr,
     _lock: File,
+}
+
+enum RouteAuth {
+    Public,
+    Owner,
+    Read,
+    Device,
+    LocalNetwork,
+}
+
+fn route_auth(method: &Method, path: &str) -> Option<RouteAuth> {
+    use RouteAuth::*;
+    Some(match (method.as_str(), path) {
+        ("GET", "/health") | ("POST", "/devices/pair") => Public,
+        ("GET", "/task/list" | "/task/get" | "/task/evidence") => Read,
+        ("GET", "/network/local") => LocalNetwork,
+        (
+            "GET",
+            "/team/roster"
+            | "/session-index/changes"
+            | "/worker/tasks"
+            | "/customer/requests"
+            | "/customer/requests/detail",
+        )
+        | (
+            "POST",
+            "/devices/heartbeat"
+            | "/session-index/sync"
+            | "/worker/tasks/claim"
+            | "/worker/tasks/heartbeat"
+            | "/worker/tasks/submit"
+            | "/worker/tasks/inbox"
+            | "/worker/tasks/message"
+            | "/worker/tasks/memory"
+            | "/worker/subagents/list"
+            | "/worker/subagents/create"
+            | "/worker/subagents/review"
+            | "/worker/subagents/cancel"
+            | "/customer/requests"
+            | "/customer/requests/answer",
+        ) => Device,
+        (
+            "GET",
+            "/team/agents"
+            | "/team/tasks/detail"
+            | "/team/requests"
+            | "/team/requests/detail"
+            | "/team/requests/queue",
+        )
+        | (
+            "POST",
+            "/devices/pair-code"
+            | "/devices/revoke"
+            | "/team/agents/upsert"
+            | "/team/tasks/assign"
+            | "/team/tasks/review"
+            | "/team/tasks/reassign"
+            | "/team/requests/assign"
+            | "/team/requests/relay"
+            | "/team/requests/clarify"
+            | "/team/requests/link"
+            | "/team/requests/plan"
+            | "/team/requests/plan/cancel",
+        ) => Owner,
+        _ => return None,
+    })
 }
 
 fn env_value(name: &str) -> Option<String> {
@@ -158,10 +224,38 @@ async fn handle(
     request: Request,
 ) -> Result<Response, ApiError> {
     let (parts, stream) = request.into_parts();
-    let path = parts.uri.path().to_owned();
+    let path = parts.uri.path().trim_end_matches('/');
+    let path = if path.is_empty() { "/" } else { path }.to_owned();
+    let auth = route_auth(&parts.method, &path).ok_or_else(|| {
+        ApiError::new(
+            StatusCode::NOT_FOUND,
+            "NO_ROUTE",
+            format!("No route for {} {path}", parts.method),
+        )
+    })?;
     if parts.method == Method::POST && path == "/devices/pair" {
         state.devices.check_pairing_attempt(peer.ip())?;
     }
+    let (state, identity, parts, path) = tokio::task::spawn_blocking(move || {
+        let identity = match auth {
+            RouteAuth::Device => Some(state.devices.authenticate(&parts.headers)?),
+            RouteAuth::LocalNetwork if parts.headers.contains_key("x-team-device-token") => {
+                Some(state.devices.authenticate(&parts.headers)?)
+            }
+            RouteAuth::Owner | RouteAuth::LocalNetwork => {
+                require_token(&parts.headers, &state.owner, None)?;
+                None
+            }
+            RouteAuth::Read => {
+                require_token(&parts.headers, &state.owner, Some(&state.read))?;
+                None
+            }
+            RouteAuth::Public => None,
+        };
+        Ok::<_, ApiError>((state, identity, parts, path))
+    })
+    .await
+    .map_err(|error| ApiError::internal(error.to_string()))??;
     let query: HashMap<String, String> =
         serde_urlencoded::from_str(parts.uri.query().unwrap_or_default())
             .map_err(|_| ApiError::invalid("Invalid URL query"))?;
@@ -185,15 +279,27 @@ async fn handle(
                 ApiError::invalid("Request body could not be read or exceeds the size limit")
             })?;
         if !bytes.is_empty() {
-            body = serde_json::from_slice(&bytes)
-                .map_err(|_| ApiError::invalid("Expected JSON request body"))?;
+            body = serde_json::from_slice(&bytes).map_err(|_| {
+                ApiError::new(
+                    StatusCode::BAD_REQUEST,
+                    "INVALID_JSON",
+                    "Expected JSON request body",
+                )
+            })?;
             if !body.is_object() {
                 return Err(ApiError::invalid("Request body must be an object"));
             }
         }
     }
     let output = tokio::task::spawn_blocking(move || {
-        dispatch(&state, &parts.method, &path, &parts.headers, &query, body)
+        dispatch(
+            &state,
+            &parts.method,
+            &path,
+            identity.as_ref(),
+            &query,
+            body,
+        )
     })
     .await
     .map_err(|error| ApiError::internal(error.to_string()))??;
@@ -204,114 +310,36 @@ fn dispatch(
     service: &Service,
     method: &Method,
     path: &str,
-    headers: &axum::http::HeaderMap,
+    identity: Option<&Identity>,
     query: &HashMap<String, String>,
     body: Value,
 ) -> Result<Value, ApiError> {
-    let route = (method.as_str(), path);
-    let identity = match route {
-        ("GET", "/health") => {
-            return Ok(json!({
+    let device = || identity.ok_or_else(|| ApiError::internal("Missing device route identity"));
+    match path {
+        "/health" => Ok(json!({
                 "service": "Agents-PC Team coordination", "implementation": "rust-preview",
                 "version": env!("CARGO_PKG_VERSION"), "lan_instance": service.lan.instance(),
                 "listen_host": service.address.ip().to_string(), "listen_port": service.address.port(),
-            }));
-        }
-        ("POST", "/devices/pair") => return service.devices.pair(body),
-        ("POST", "/devices/pair-code" | "/devices/revoke" | "/team/agents/upsert") => {
-            require_token(headers, &service.owner, None)?;
-            return match path {
-                "/devices/pair-code" => service.devices.issue_pairing_code(body),
-                "/devices/revoke" => service.devices.revoke(body),
-                _ => service.devices.upsert_agent(body),
-            };
-        }
-        ("GET", "/team/roster") => {
-            service.devices.authenticate(headers)?;
-            return service.workflow.roster(service.devices.roster()?, true);
-        }
-        ("POST", "/devices/heartbeat") => {
-            let identity = service.devices.authenticate(headers)?;
-            return service.devices.heartbeat(&identity, body);
-        }
-        ("POST", "/session-index/sync") => {
-            let identity = service.devices.authenticate(headers)?;
-            return service.sessions.sync(&identity, body);
-        }
-        ("GET", "/session-index/changes") => {
-            let identity = service.devices.authenticate(headers)?;
-            return service.sessions.changes(&identity, query);
-        }
-        ("GET", "/network/local") => {
-            if headers.contains_key("x-team-device-token") {
-                service.devices.authenticate(headers)?;
-            } else {
-                require_token(headers, &service.owner, None)?;
-            }
-            return Ok(service.lan.discovery());
-        }
-        ("GET", "/team/agents") => {
-            require_token(headers, &service.owner, None)?;
-            return service.workflow.roster(service.devices.roster()?, false);
-        }
-        ("GET", "/task/list" | "/task/get" | "/task/evidence") => {
-            require_token(headers, &service.owner, Some(&service.read))?;
-            None
-        }
-        ("GET", "/worker/tasks" | "/customer/requests" | "/customer/requests/detail")
-        | (
-            "POST",
-            "/worker/tasks/claim"
-            | "/worker/tasks/heartbeat"
-            | "/worker/tasks/submit"
-            | "/worker/tasks/inbox"
-            | "/worker/tasks/message"
-            | "/worker/tasks/memory"
-            | "/worker/subagents/list"
-            | "/worker/subagents/create"
-            | "/worker/subagents/review"
-            | "/worker/subagents/cancel"
-            | "/customer/requests"
-            | "/customer/requests/answer",
-        ) => Some(service.devices.authenticate(headers)?),
-        (
-            "GET",
-            "/team/tasks/detail"
-            | "/team/requests"
-            | "/team/requests/detail"
-            | "/team/requests/queue",
-        )
-        | (
-            "POST",
-            "/team/tasks/assign"
-            | "/team/tasks/review"
-            | "/team/tasks/reassign"
-            | "/team/requests/assign"
-            | "/team/requests/relay"
-            | "/team/requests/clarify"
-            | "/team/requests/link"
-            | "/team/requests/plan"
-            | "/team/requests/plan/cancel",
-        ) => {
-            require_token(headers, &service.owner, None)?;
-            None
-        }
-        _ => {
-            return Err(ApiError::new(
-                StatusCode::NOT_FOUND,
-                "NO_ROUTE",
-                format!("No route for {method} {path}"),
-            ));
-        }
-    };
-    service.workflow.handle(
-        &service.devices,
-        identity.as_ref(),
-        method.as_str(),
-        path,
-        query,
-        body,
-    )
+        })),
+        "/devices/pair" => service.devices.pair(body),
+        "/devices/pair-code" => service.devices.issue_pairing_code(body),
+        "/devices/revoke" => service.devices.revoke(body),
+        "/team/agents/upsert" => service.devices.upsert_agent(body),
+        "/team/roster" => service.workflow.roster(service.devices.roster()?, true),
+        "/team/agents" => service.workflow.roster(service.devices.roster()?, false),
+        "/devices/heartbeat" => service.devices.heartbeat(device()?, body),
+        "/session-index/sync" => service.sessions.sync(device()?, body),
+        "/session-index/changes" => service.sessions.changes(device()?, query),
+        "/network/local" => Ok(service.lan.discovery()),
+        _ => service.workflow.handle(
+            &service.devices,
+            identity,
+            method.as_str(),
+            path,
+            query,
+            body,
+        ),
+    }
 }
 
 #[tokio::main(worker_threads = 2)]

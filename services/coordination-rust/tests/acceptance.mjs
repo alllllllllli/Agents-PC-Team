@@ -102,17 +102,35 @@ async function killService() {
   service = undefined;
 }
 
-async function request(route, { headers = ownerHeaders, body, status = 200, origin = service.origin } = {}) {
+async function request(route, { headers = ownerHeaders, body, rawBody, status = 200, origin = service.origin } = {}) {
+  const payload = rawBody ?? (body === undefined ? undefined : JSON.stringify(body));
   const response = await fetch(`${origin}${route}`, {
-    method: body === undefined ? 'GET' : 'POST',
-    headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    method: payload === undefined ? 'GET' : 'POST',
+    headers: payload === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+    body: payload,
     signal: AbortSignal.timeout(3000),
   });
   const result = await response.json();
   assert.equal(response.status, status, `${route}: ${result.error?.code ?? ''} ${result.error?.message ?? ''}`);
   assert.equal(result.ok, status === 200, `${route}: response envelope`);
   return result;
+}
+
+async function checkRouting() {
+  const health = await request('/health/', { headers: {} });
+  assert.equal(health.service, 'Agents-PC Team coordination');
+  const missing = await request('/unknown-coordination-route', { headers: {}, rawBody: '{', status: 404 });
+  assert.equal(missing.error.code, 'NO_ROUTE');
+  assert.equal(missing.error.detail, null);
+  assert.equal(missing.error.retryable, false);
+  assert.ok(typeof missing.error.message === 'string' && missing.error.message.length > 0);
+
+  const deniedPairingCode = await request('/devices/pair-code', { headers: {}, rawBody: '{', status: 401 });
+  assert.equal(deniedPairingCode.error.code, 'UNAUTHORIZED');
+  const malformedPairingCode = await request('/devices/pair-code', { rawBody: '{', status: 400 });
+  assert.equal(malformedPairingCode.error.code, 'INVALID_JSON');
+  const deniedAnswer = await request('/customer/requests/answer', { rawBody: '{', status: 401 });
+  assert.equal(deniedAnswer.error.code, 'UNAUTHORIZED');
 }
 
 async function dispatchThenDropResponse(body) {
@@ -170,13 +188,21 @@ const customerDetail = (requestId, phone) => request(`/customer/requests/detail?
   new URLSearchParams({ request_id: requestId })}`, { headers: deviceHeaders(phone) });
 
 async function pair(name, platform) {
-  const { code } = await request('/devices/pair-code', { body: {} });
+  const beforeIssue = Date.now();
+  const { account_id: pairedAccount, code, expires_at: expiresAt } = await request('/devices/pair-code', {
+    body: {},
+  });
+  assert.equal(pairedAccount, accountId);
+  assert.ok(Number.isSafeInteger(expiresAt));
+  assert.ok(expiresAt >= beforeIssue + 600_000 && expiresAt <= Date.now() + 600_000);
   assert.match(code, /^[A-Za-z0-9_-]{22}$/);
   const body = { code, name, platform };
   const device = await request('/devices/pair', { headers: {}, body });
   assert.equal(device.account_id, accountId);
+  assert.ok(typeof device.device_id === 'string' && device.device_id.length > 0);
   assert.match(device.token, /^[A-Za-z0-9_-]{43}$/);
-  await request('/devices/pair', { headers: {}, body, status: 401 });
+  const reused = await request('/devices/pair', { headers: {}, body, status: 401 });
+  assert.equal(reused.error.code, 'UNAUTHORIZED');
   return device;
 }
 
@@ -235,6 +261,7 @@ async function checkClarification(intake, phone) {
     headers, body: { ...body, answer: 'Use a fraction.' }, status: 409,
   });
   assert.equal(conflict.error.code, 'CONFLICT');
+  assert.equal(conflict.error.retryable, true);
   assert.deepEqual(await customerDetail(intake.request_id, phone), answered);
   return answered.request.clarifications;
 }
@@ -261,27 +288,51 @@ async function checkSessionSync(desktop, phone) {
   const phoneHeaders = deviceHeaders(phone);
   const windowsBatch = sessionBatch(desktop, 'codex', 'windows-session');
   const androidBatch = sessionBatch(phone, 'eta', 'android-session');
-  await request('/session-index/sync', {
+  const denied = await request('/session-index/sync', {
     headers: phoneHeaders, body: windowsBatch, status: 401,
   });
+  assert.equal(denied.error.code, 'UNAUTHORIZED');
+  const disallowedFields = await request('/session-index/sync', {
+    headers: desktopHeaders,
+    body: { ...windowsBatch, sessions: [{ ...windowsBatch.sessions[0], title: 'Local-only title' }] },
+    status: 400,
+  });
+  assert.equal(disallowedFields.error.code, 'INVALID_INPUT');
   const windowsSync = await request('/session-index/sync', { headers: desktopHeaders, body: windowsBatch });
-  assert.equal(windowsSync.changed_records, 1);
-  assert.equal(windowsSync.cursor, 1);
-  assert.equal(windowsSync.replayed, false);
+  assert.deepEqual(windowsSync, {
+    ok: true,
+    account_id: accountId,
+    device_id: desktop.device_id,
+    batch_id: windowsBatch.batch_id,
+    device_sequence: windowsBatch.device_sequence,
+    accepted_records: 1,
+    changed_records: 1,
+    cursor: 1,
+    replayed: false,
+  });
   const replayedSync = await request('/session-index/sync', { headers: desktopHeaders, body: windowsBatch });
   assert.deepEqual(replayedSync, { ...windowsSync, replayed: true });
-  await request('/session-index/sync', {
+  const staleSequence = await request('/session-index/sync', {
     headers: desktopHeaders, body: { ...windowsBatch, batch_id: 'other-batch' }, status: 409,
   });
+  assert.equal(staleSequence.error.code, 'REVISION_CONFLICT');
+  assert.equal(staleSequence.error.retryable, true);
   const androidSync = await request('/session-index/sync', { headers: phoneHeaders, body: androidBatch });
   assert.equal(androidSync.changed_records, 1);
   assert.equal(androidSync.cursor, 2);
 
   const firstPage = await request('/session-index/changes?cursor=0&limit=1', { headers: phoneHeaders });
+  assert.equal(firstPage.account_id, accountId);
   assert.equal(firstPage.has_more, true);
   assert.equal(firstPage.cursor, 1);
+  assert.equal(firstPage.high_watermark, 2);
   assert.equal(firstPage.changes.length, 1);
-  assert.equal(firstPage.changes[0].record.id, windowsBatch.sessions[0].id);
+  const [firstChange] = firstPage.changes;
+  assert.ok(Number.isSafeInteger(firstChange.record.synced_at) && firstChange.record.synced_at > 0);
+  assert.deepEqual(firstChange, {
+    cursor: 1,
+    record: { ...windowsBatch.sessions[0], synced_at: firstChange.record.synced_at, deleted: false },
+  });
   const secondPage = await request('/session-index/changes?cursor=1&limit=1', { headers: desktopHeaders });
   assert.equal(secondPage.has_more, false);
   assert.equal(secondPage.cursor, 2);
@@ -299,6 +350,8 @@ async function checkSessionSync(desktop, phone) {
   assert.equal(deletedPage.changes.length, 1);
   assert.equal(deletedPage.changes[0].record.id, androidBatch.sessions[0].id);
   assert.equal(deletedPage.changes[0].record.deleted, true);
+  const futureCursor = await request('/session-index/changes?cursor=4', { headers: desktopHeaders, status: 409 });
+  assert.equal(futureCursor.error.code, 'REVISION_CONFLICT');
   return request('/session-index/changes?cursor=0', { headers: phoneHeaders });
 }
 
@@ -369,7 +422,7 @@ try {
   const initialImplementation = mode === '--rust' ? 'rust' : 'node';
   await startService(initialImplementation, source);
 
-  await request('/devices/pair-code', { headers: {}, body: {}, status: 401 });
+  await checkRouting();
   const desktop = await pair('Windows test client', 'windows');
   const phone = await pair('Android test client', 'android');
   const worker = await pair('Windows test worker', 'windows');
@@ -397,12 +450,29 @@ try {
   const phoneHeaders = deviceHeaders(phone);
   const workerHeaders = deviceHeaders(worker);
   const intake = { request_id: 'acceptance-request', message: 'Calculate 6 times 7.' };
+  const invalidMode = await request('/customer/requests', {
+    headers: phoneHeaders, body: { ...intake, collaboration_mode: 'invalid' }, status: 400,
+  });
+  assert.equal(invalidMode.error.code, 'INVALID_FIELD');
   const submittedRequest = await request('/customer/requests', { headers: phoneHeaders, body: intake });
-  assert.equal(submittedRequest.request.status, 'received');
+  const { created_at: createdAt } = submittedRequest.request;
+  assert.ok(Number.isSafeInteger(createdAt) && createdAt > 0);
+  assert.deepEqual(submittedRequest.request, {
+    ...intake,
+    collaboration_mode: 'captain',
+    created_at: createdAt,
+    status: 'received',
+    result: null,
+    relayed_at: null,
+  });
   assert.deepEqual(await request('/customer/requests', { headers: phoneHeaders, body: intake }), submittedRequest);
-  await request('/customer/requests', {
+  const recent = await request('/customer/requests', { headers: deviceHeaders(desktop) });
+  assert.deepEqual(recent, { ok: true, requests: [submittedRequest.request], next_cursor: null });
+  const duplicateRequest = await request('/customer/requests', {
     headers: phoneHeaders, body: { ...intake, message: 'Different request with the same ID.' }, status: 409,
   });
+  assert.equal(duplicateRequest.error.code, 'CONFLICT');
+  assert.equal(duplicateRequest.error.retryable, true);
   const clarifications = await checkClarification(intake, phone);
   const assignment = {
     request_id: 'acceptance-assignment',

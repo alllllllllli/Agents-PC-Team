@@ -114,7 +114,7 @@ function sendErr(res, err) {
   }
   return sendJson(res, 500, {
     ok: false,
-    error: { code: 'INTERNAL', message: String(err?.message ?? err) },
+    error: { code: 'INTERNAL', message: String(err?.message ?? err), detail: null, retryable: true },
   });
 }
 
@@ -1147,9 +1147,10 @@ export async function startBoardService(opts = {}) {
 
       const handler = routes[routeKey];
       if (handler === undefined) {
-        return sendJson(res, 404, {
+        status = 404;
+        return sendJson(res, status, {
           ok: false,
-          error: { code: 'NO_ROUTE', message: `没有这个接口：${method} ${pathname}` },
+          error: { code: 'NO_ROUTE', message: `没有这个接口：${method} ${pathname}`, detail: null, retryable: false },
         });
       }
       requireAuthIfNeeded(req, method, pathname);

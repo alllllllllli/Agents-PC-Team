@@ -98,7 +98,7 @@ impl IntoResponse for ApiError {
             header::CACHE_CONTROL,
             "no-store".parse().expect("static header"),
         );
-        let retryable = self.code == "REVISION_CONFLICT"
+        let retryable = matches!(self.code, "REVISION_CONFLICT" | "CONFLICT")
             || self.status.is_server_error()
             || self.rate_limit.is_some();
         let detail = self.rate_limit.map(|rate| {
