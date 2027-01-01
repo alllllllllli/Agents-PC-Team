@@ -49,7 +49,7 @@ On the S5, the isolated `a7083a8` Android 12L ARM64 acceptance build paired with
 
 Windows Tauri opened the same request from the owner queue and dispatched it to a separately paired Windows worker. The worker executed Codex and submitted `72`. The owner accepted the evidence and sent the result from Tauri. Eta displayed the request as completed over the same WideWired HTTPS connection.
 
-The Eta native chat screen created a session using an isolated test model endpoint. Eta published one session index, displayed that index under the S5 device, and reported zero updates on the next sync. Bidirectional index synchronization and public-tunnel access remain separate acceptance checks.
+The Eta native chat screen created a session using an isolated test model endpoint. Eta published one session index, and Windows Tauri at `7d2104a` displayed it under the S5 device. Windows scanned and published a genuine local Codex session. Eta refreshed over WideWired HTTPS and displayed that session once under the Windows device. A repeated sync reported zero changes on each client. Windows retained pairing after a cold restart. Public-tunnel access remains a separate acceptance check.
 
 ### Eta automatic local route on Android 12L
 
