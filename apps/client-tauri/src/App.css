@@ -475,6 +475,38 @@ h2 { font-size: 17px; }
 .team-page { display: grid; gap: 30px; }
 .team-page h2 { margin-bottom: 10px; }
 .team-page h2 span { color: var(--muted); font-size: 13px; margin-left: 4px; }
+.team-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.team-toolbar button { margin-inline-start: auto; }
+.team-management {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.team-management-form { padding-top: 14px; border-top: 1px solid var(--line); }
+.team-management h3 { margin: 0; font-size: 15px; }
+.team-management .team-revoke-confirm { color: var(--notice); }
+.team-tree { display: grid; gap: 8px; list-style: none; margin: 0; padding: 0; }
+.team-tree .team-tree { border-inline-start: 1px solid var(--line); margin: 8px 0 0 15px; padding-inline-start: 14px; }
+.team-node {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.team-node > .row-icon { flex-shrink: 0; }
+.team-node > .status-tag { align-self: flex-start; }
+.team-node-info { flex: 1; min-width: 0; }
+.team-node-info strong, .team-node-info small { display: block; overflow-wrap: anywhere; }
+.team-node-info strong { font-size: 14px; }
+.team-node-info small { margin-top: 3px; color: var(--muted); font-size: 12px; }
+.team-devices .secondary { min-height: 32px; padding: 4px 8px; white-space: nowrap; }
 .sessions-page .notice { margin-bottom: 12px; }
 .session-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
 
@@ -535,6 +567,8 @@ h2 { font-size: 17px; }
   .history-list > p { padding: 5px 0 0 6px; white-space: nowrap; }
   .messages { max-height: calc(100dvh - 295px); }
   .conversation { padding-bottom: 12px; }
+  .team-tree .team-tree { margin-inline-start: 7px; padding-inline-start: 7px; }
+  .team-node { padding: 8px; gap: 6px; }
 }
 
 @media (prefers-color-scheme: dark) {

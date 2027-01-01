@@ -3,6 +3,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { OwnerDesk } from "./OwnerDesk";
 import { SetupGuide } from "./SetupGuide";
+import { TeamPage } from "./TeamPage";
+import type { Roster } from "./TeamPage";
 import "./App.css";
 
 type Page = "chat" | "team" | "sessions" | "connection";
@@ -52,29 +54,6 @@ interface CustomerPage {
   next_cursor: number | null;
 }
 
-interface TeamDevice {
-  device_id: string;
-  name: string;
-  platform: string;
-  presence: string;
-}
-
-interface TeamAgent {
-  agent_id: string;
-  name: string;
-  role: string;
-  parent_agent_id?: string | null;
-  device_id?: string | null;
-  status: string;
-  current_task_id?: string | null;
-}
-
-interface Roster {
-  devices: TeamDevice[];
-  agents: TeamAgent[];
-  connection_route?: "lan" | "local" | "configured";
-}
-
 interface SessionRecord {
   id: string;
   account_id: string;
@@ -122,13 +101,7 @@ const statuses: Record<string, string> = {
   active: "活动中",
   awaiting_review: "等待审核",
   blocked: "阻塞",
-};
-
-const roles: Record<string, string> = {
-  lead: "队长",
-  member: "固定成员",
-  subagent: "临时成员",
-  temporary_subagent: "临时成员",
+  waiting: "等待中",
 };
 
 const sourceLabels: Record<string, string> = {
@@ -284,7 +257,7 @@ function App() {
   const accountGeneration = useRef(0);
   const sessionIndex = useRef({ cursor: 0, records: new Map<string, SessionRecord>() });
   const sessionSyncInFlight = useRef(false);
-  const readInFlight = useRef(new Map<Page, number>());
+  const readInFlight = useRef(new Map<Page, { generation: number }>());
   const olderReadInFlight = useRef<number | null>(null);
   const pagingStarted = useRef(false);
   const sendInFlight = useRef(false);
@@ -349,6 +322,16 @@ function App() {
     setSessionSyncError("");
   }
 
+  function clearLocalPairing(savedCredentialError?: string | null) {
+    resetWorkspace();
+    setDevice(undefined);
+    setPairedEndpoint("");
+    setCode("");
+    setSavedPairingError(Boolean(savedCredentialError));
+    setConnectionError(savedCredentialError ?? "");
+    setPage("connection");
+  }
+
   async function pair(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (connectionBusy || restoringPairing || sendInFlight.current || sessionSyncInFlight.current) return;
@@ -379,11 +362,7 @@ function App() {
     setConnectionError("");
     try {
       await invoke("disconnect");
-      resetWorkspace();
-      setDevice(undefined);
-      setPairedEndpoint("");
-      setCode("");
-      setSavedPairingError(false);
+      clearLocalPairing();
     } catch (error) {
       setConnectionError(messageForError(error));
     } finally {
@@ -423,12 +402,13 @@ function App() {
     }
   }
 
-  const refresh = useCallback(async (target: Page, silent = false) => {
+  const refresh = useCallback(async (target: Page, silent = false, supersede = false) => {
     if (!device || target === "connection") return;
     if (target === "sessions" && sessionSyncInFlight.current) return;
     const generation = accountGeneration.current;
-    if (readInFlight.current.get(target) === generation) return;
-    readInFlight.current.set(target, generation);
+    if (!supersede && readInFlight.current.get(target)?.generation === generation) return;
+    const read = { generation };
+    readInFlight.current.set(target, read);
     if (!silent) {
       setReading((prior) => ({ ...prior, [target]: true }));
       setReadErrors((prior) => ({ ...prior, [target]: "" }));
@@ -458,7 +438,9 @@ function App() {
         }
       } else if (target === "team") {
         const response = await invoke<Roster>("team_roster");
-        if (accountGeneration.current === generation) setRoster(response);
+        if (accountGeneration.current === generation && readInFlight.current.get(target) === read) {
+          setRoster(response);
+        }
       } else {
         const { records, cursor: previousCursor } = sessionIndex.current;
         let cursor = previousCursor;
@@ -490,14 +472,14 @@ function App() {
         }
       }
     } catch (error) {
-      if (accountGeneration.current === generation && !silent) {
+      if (accountGeneration.current === generation && readInFlight.current.get(target) === read && !silent) {
         if (target === "sessions") {
           setSessions([...sessionIndex.current.records.values()].sort((a, b) => b.source_updated_at - a.source_updated_at));
         }
         setReadErrors((prior) => ({ ...prior, [target]: messageForError(error) }));
       }
     } finally {
-      if (readInFlight.current.get(target) === generation) {
+      if (readInFlight.current.get(target) === read) {
         readInFlight.current.delete(target);
         if (!silent && accountGeneration.current === generation) {
           setReading((prior) => ({ ...prior, [target]: false }));
@@ -807,40 +789,10 @@ function App() {
             </section>
           </div>}
 
-        {page === "team" && device && <div className="page-content team-page">
-          {roster && <>
-            {roster.connection_route && <p className="muted">{
-              { lan: "局域网直连", local: "本机连接", configured: "使用已配置的服务地址" }[roster.connection_route]
-            }</p>}
-            <section>
-              <h2>成员 <span>{roster.agents.length}</span></h2>
-              {roster.agents.length ? <ul className="data-list">
-                {roster.agents.map((agent) => {
-                  const teamDevice = roster.devices.find(({ device_id }) => device_id === agent.device_id);
-                  const leader = roster.agents.find(({ agent_id }) => agent_id === agent.parent_agent_id);
-                  return <li key={agent.agent_id}>
-                    <span className="row-icon"><Icon name={agent.role === "lead" ? "captain" : "team"} /></span>
-                    <div><strong>{agent.name}</strong><small>
-                      {[roles[agent.role] ?? agent.role, leader?.name, teamDevice?.name, agent.current_task_id].filter(Boolean).join(" · ")}
-                    </small></div>
-                    <span className="status-tag">{statuses[agent.status] ?? agent.status}</span>
-                  </li>;
-                })}
-              </ul> : <p className="muted">团队还没有成员。</p>}
-            </section>
-            <section>
-              <h2>设备 <span>{roster.devices.length}</span></h2>
-              {roster.devices.length ? <ul className="data-list">
-                {roster.devices.map((teamDevice) =>
-                  <li key={teamDevice.device_id}>
-                    <span className={`status-dot ${teamDevice.presence === "online" ? "online" : ""}`} />
-                    <div><strong>{teamDevice.name}</strong><small>{teamDevice.platform}</small></div>
-                    <span className="status-tag">{statuses[teamDevice.presence] ?? teamDevice.presence}</span>
-                  </li>)}
-              </ul> : <p className="muted">暂无配对设备。</p>}
-            </section>
-          </>}
-        </div>}
+        {page === "team" && device && <TeamPage key={device.deviceId} roster={roster} deviceId={device.deviceId}
+          refresh={() => refresh("team", false, true)} onCurrentRevoked={clearLocalPairing}
+          icon={(role) => <Icon name={role === "lead" ? "captain" : "team"} />}
+          statusLabel={(status) => statuses[status] ?? status} messageForError={messageForError} />}
 
         {page === "sessions" && device && <div className="page-content sessions-page">
           <div className="session-actions">

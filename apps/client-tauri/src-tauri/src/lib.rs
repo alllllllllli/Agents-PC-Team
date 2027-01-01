@@ -13,6 +13,7 @@ use tauri::State;
 mod credential_store;
 mod lan_route;
 mod owner_customer;
+mod owner_team;
 mod session_index;
 mod session_journal;
 mod session_scan;
@@ -520,6 +521,7 @@ pub fn run() {
             disconnect,
             heartbeat,
             team_roster,
+            owner_team::owner_team,
             list_requests,
             get_request,
             list_sessions,
