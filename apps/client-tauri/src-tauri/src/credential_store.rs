@@ -104,6 +104,7 @@ pub fn load(target: &str) -> Reply<Option<Connection>> {
         endpoint,
         token: stored.token,
         device: stored.device,
+        lan: Default::default(),
     }))
 }
 
