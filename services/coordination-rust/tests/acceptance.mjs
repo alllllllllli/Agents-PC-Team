@@ -13,8 +13,8 @@ const repository = fileURLToPath(new URL('../../../', import.meta.url));
 const [mode, executablePath] = process.argv.slice(2);
 assert.ok(
   (mode === '--node' && executablePath === undefined)
-    || (['--rust', '--reject-legacy'].includes(mode) && executablePath),
-  'Usage: node services/coordination-rust/tests/acceptance.mjs --node | --rust <executable> | --reject-legacy <executable>',
+    || (['--bun', '--rust', '--reject-legacy'].includes(mode) && executablePath),
+  'Usage: node services/coordination-rust/tests/acceptance.mjs --node | --bun <bun-executable> | --rust <rust-executable> | --reject-legacy <rust-executable>',
 );
 
 const buildDirectory = path.join(repository, 'build', 'coordination-rust-tests');
@@ -41,9 +41,13 @@ async function availablePort() {
 
 async function startService(implementation, directory) {
   assert.equal(service, undefined);
-  const nodeService = path.join(repository, 'services/coordination/src/agents_pc_team_service.js');
+  const jsService = path.join(repository, 'services/coordination/src/agents_pc_team_service.js');
   const command = implementation === 'node' ? process.execPath : path.resolve(executablePath);
-  const args = implementation === 'node' ? [nodeService] : [];
+  const args = {
+    bun: ['--no-env-file', '--no-install', jsService],
+    node: [jsService],
+    rust: [],
+  }[implementation];
   const port = await availablePort();
   // Inherit executable/tool search paths, but discard live project configuration.
   const cleanEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -70,6 +74,7 @@ async function startService(implementation, directory) {
   child.on('error', (error) => { spawnError = error; });
   service = { child, implementation, origin: `http://127.0.0.1:${port}` };
   const deadline = Date.now() + 10000;
+  let lastProbe;
   while (!spawnError && child.exitCode === null && child.signalCode === null && Date.now() < deadline) {
     try {
       const response = await fetch(`${service.origin}/health`, { signal: AbortSignal.timeout(500) });
@@ -79,12 +84,19 @@ async function startService(implementation, directory) {
         : health.implementation === undefined;
       if (response.ok && health.ok === true && health.service === 'Agents-PC Team coordination'
           && validImplementation && health.listen_port === port) return;
-    } catch {
-      // The listener is not ready to accept connections yet.
+      lastProbe = `Unexpected health response (HTTP ${response.status}).`;
+    } catch (error) {
+      lastProbe = error.cause?.code ?? error.message;
     }
     await delay(100);
   }
-  throw new Error(`${implementation} service failed to start: ${spawnError?.message ?? output}`);
+  const failure = spawnError?.message ?? [
+    child.exitCode === null ? null : `Exit code ${child.exitCode}.`,
+    child.signalCode === null ? null : `Signal ${child.signalCode}.`,
+    lastProbe,
+    output.trim(),
+  ].filter(Boolean).join(' ');
+  throw new Error(`${implementation} service failed to start: ${failure}`);
 }
 
 async function killService() {
@@ -442,7 +454,7 @@ async function readCoordinationFiles(directory) {
 }
 
 try {
-  const initialImplementation = mode === '--rust' ? 'rust' : 'node';
+  const initialImplementation = mode === '--reject-legacy' ? 'node' : mode.slice(2);
   await startService(initialImplementation, source);
 
   await checkRouting();

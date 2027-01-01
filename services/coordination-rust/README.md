@@ -43,15 +43,16 @@ To roll back after a rehearsal, stop Rust and restart Node with its pre-import d
 
 ## Check compatibility and recovery
 
-The Node service and Rust preview share the product HTTP contract for device pairing, roster and heartbeat, session indexes, customer requests, and assigned work. Use the paired device token on device routes and the owner key on owner routes. Authentication precedes JSON decoding on protected routes. A trailing slash on a route is accepted.
+The JavaScript service on Bun or Node and the Rust preview share the product HTTP contract for device pairing, roster and heartbeat, session indexes, customer requests, and assigned work. Use the paired device token on device routes and the owner key on owner routes. Authentication precedes JSON decoding on protected routes. A trailing slash on a route is accepted.
 
 Successful JSON responses contain `ok: true`. Errors contain `ok: false` and `error.code`, `error.message`, `error.detail` (nullable), and `error.retryable`. An implementation may also return a `hint`. Malformed JSON uses `400 INVALID_JSON`, invalid customer fields use `400 INVALID_FIELD`, and invalid pairing or session-index input uses `400 INVALID_INPUT`. A conflict uses HTTP 409. Refresh state before retrying a conflict, and reuse the original ID and payload when replaying a request after a lost response.
 
 Customer history is ordered newest first. Pass the returned `next_cursor` as `cursor` to load older records, stopping at `null`. Session-index changes use the returned `cursor` and `has_more` to page forward. They contain the published index metadata, and reject session titles, text, or local paths in sync payloads. Timestamps in these responses are Unix milliseconds.
 
-From the repository root, run the same test harness against Node and Rust. Replace the executable path if `CARGO_TARGET_DIR` is set.
+From the repository root, run the same test harness against the default Bun runtime, the Node fallback, and the Rust preview. Replace the Rust executable path if `CARGO_TARGET_DIR` is set.
 
 ```powershell
+node services/coordination-rust/tests/acceptance.mjs --bun (Get-Command bun -CommandType Application).Source
 node services/coordination-rust/tests/acceptance.mjs --node
 node services/coordination-rust/tests/acceptance.mjs --rust services/coordination-rust/target/release/agents-pc-team-coordination.exe
 ```
