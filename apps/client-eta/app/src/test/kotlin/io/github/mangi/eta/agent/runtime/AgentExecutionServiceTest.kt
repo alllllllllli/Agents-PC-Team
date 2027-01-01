@@ -60,13 +60,14 @@ class AgentExecutionServiceTest {
     }
 
     @Test
+    @Config(sdk = [31, 34])
     fun foregroundExecutionUsesOnlyServiceTypesSupportedByThePlatform() {
         val controller = Robolectric.buildService(AgentExecutionService::class.java).create()
         try {
             val service = controller.get()
             assertNotNull(shadowOf(service).lastForegroundNotification)
             assertEquals(
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,
+                if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0,
                 service.foregroundServiceType,
             )
         } finally {

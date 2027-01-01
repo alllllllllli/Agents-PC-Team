@@ -24,6 +24,7 @@ import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.WindowManager
 import android.view.inputmethod.InputMethodManager
@@ -488,6 +489,14 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
 
     private fun registerSystemBackCallback(view: View) {
         unregisterSystemBackCallback()
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            view.setOnKeyListener { _, keyCode, event ->
+                if (keyCode != KeyEvent.KEYCODE_BACK) return@setOnKeyListener false
+                if (event.action == KeyEvent.ACTION_UP && !event.isCanceled) dismissAndStop()
+                true
+            }
+            return
+        }
         val dispatcher = view.findOnBackInvokedDispatcher()
         if (dispatcher == null) {
             AndroidAgentLogger.warn("Eta assistant overlay back dispatcher unavailable")
@@ -503,6 +512,10 @@ internal class EtaAssistantOverlayService : Service(), LifecycleOwner, SavedStat
     }
 
     private fun unregisterSystemBackCallback() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            windowView?.setOnKeyListener(null)
+            return
+        }
         val dispatcher = backInvokedDispatcher
         val callback = backInvokedCallback
         backInvokedDispatcher = null

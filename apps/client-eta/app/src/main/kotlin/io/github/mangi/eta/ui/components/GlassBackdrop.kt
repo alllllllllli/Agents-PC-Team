@@ -32,6 +32,22 @@ internal fun rememberGlassBackdrop(
     return rememberLayerBackdrop(backgroundColor = containerColor)
 }
 
+@Composable
+internal fun rememberGlassTabBackdrop(): Backdrop =
+    rememberGlassBackdrop(containerColor = Color.Unspecified) ?: PlainGlassTabBackdrop
+
+// Miuix segmented tabs require a backdrop while selecting plain rendering below API 33.
+private object PlainGlassTabBackdrop : Backdrop {
+    override val isCoordinatesDependent: Boolean = false
+
+    override fun DrawScope.drawBackdrop(
+        density: Density,
+        coordinates: LayoutCoordinates?,
+        layerBlock: (GraphicsLayerScope.() -> Unit)?,
+        downscaleFactor: Float,
+    ) = Unit
+}
+
 internal fun Modifier.captureGlassBackdrop(backdrop: LayerBackdrop?): Modifier =
     if (backdrop == null) this else layerBackdrop(backdrop)
 

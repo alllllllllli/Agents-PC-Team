@@ -3,7 +3,6 @@ package io.github.mangi.eta.agent.tool.device
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.view.Display
 import io.github.mangi.eta.agent.accessibility.AgentAccessibilityService
@@ -317,14 +316,12 @@ internal class AppLaunchTools(
         }
     }
 
+    @Suppress("DEPRECATION")
     private fun installedLauncherApps(): List<AppInfo> {
         val context = requireContext()
         val packageManager = context.packageManager
         val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val resolveInfos = packageManager.queryIntentActivities(
-            intent,
-            PackageManager.ResolveInfoFlags.of(0L),
-        )
+        val resolveInfos = packageManager.queryIntentActivities(intent, 0)
         val apps = linkedMapOf<String, AppInfo>()
         resolveInfos.forEach { resolveInfo ->
             val activityInfo = resolveInfo.activityInfo ?: return@forEach

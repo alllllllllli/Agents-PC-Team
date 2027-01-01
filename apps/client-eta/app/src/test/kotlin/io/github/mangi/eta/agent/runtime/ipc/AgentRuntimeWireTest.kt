@@ -571,6 +571,7 @@ class AgentRuntimeWireTest {
     }
 
     @Test
+    @Config(sdk = [31, 34, 36])
     fun runRequestBundleRoundTripPreservesConfigHistoryAndImages() {
         val request = AgentRuntimeWire.RunRequest(
             runId = "run-1",

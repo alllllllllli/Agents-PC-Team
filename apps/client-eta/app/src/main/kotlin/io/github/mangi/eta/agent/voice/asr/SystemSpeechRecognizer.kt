@@ -23,6 +23,7 @@ internal object SystemSpeechRecognizer {
         }
     }
 
+    @Suppress("DEPRECATION")
     internal fun resolveExternalService(context: Context): ComponentName? {
         val configured = Settings.Secure.getString(
             context.contentResolver,
@@ -30,7 +31,7 @@ internal object SystemSpeechRecognizer {
         )?.let(ComponentName::unflattenFromString)
         val services = context.packageManager.queryIntentServices(
             Intent(RecognitionService.SERVICE_INTERFACE),
-            PackageManager.ResolveInfoFlags.of(PackageManager.MATCH_ALL.toLong()),
+            PackageManager.MATCH_ALL,
         )
         return selectExternalService(services, context.packageName, configured)
     }

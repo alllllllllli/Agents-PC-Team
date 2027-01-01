@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import androidx.core.app.ServiceCompat
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AndroidAgentLogger
 import io.github.mangi.eta.core.safeLogType
@@ -58,7 +59,8 @@ internal class McpServerForegroundService : Service() {
     private fun ensureForeground() {
         if (foregroundActive) return
         try {
-            startForeground(
+            ServiceCompat.startForeground(
+                this,
                 NOTIFICATION_ID,
                 buildNotification(this, EtaMcpServerHost.status.value),
                 ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE,

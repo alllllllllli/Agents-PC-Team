@@ -3,6 +3,7 @@ package io.github.mangi.eta.core
 import android.content.Context
 import androidx.annotation.PluralsRes
 import androidx.annotation.StringRes
+import io.github.mangi.eta.data.repository.LanguageSettingsRepository
 import java.util.Locale
 
 /**
@@ -30,7 +31,8 @@ internal object AppStrings {
         val ctx = appContext
         if (ctx != null) {
             return runCatching {
-                if (args.isEmpty()) ctx.getString(resId) else ctx.getString(resId, *args)
+                val localized = LanguageSettingsRepository.localizedContext(ctx)
+                if (args.isEmpty()) localized.getString(resId) else localized.getString(resId, *args)
             }.getOrElse { formatFallback(fallback, *args) }
         }
         return formatFallback(fallback, *args)
@@ -46,10 +48,11 @@ internal object AppStrings {
         val ctx = appContext
         if (ctx != null) {
             return runCatching {
+                val resources = LanguageSettingsRepository.localizedContext(ctx).resources
                 if (args.isEmpty()) {
-                    ctx.resources.getQuantityString(resId, quantity)
+                    resources.getQuantityString(resId, quantity)
                 } else {
-                    ctx.resources.getQuantityString(resId, quantity, *args)
+                    resources.getQuantityString(resId, quantity, *args)
                 }
             }.getOrElse {
                 val template = if (quantity == 1) fallbackOne else fallbackOther

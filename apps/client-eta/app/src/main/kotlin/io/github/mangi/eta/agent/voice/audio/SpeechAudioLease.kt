@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import androidx.core.content.ContextCompat
 import io.github.mangi.eta.R
 import io.github.mangi.eta.core.AppStrings
 import java.io.Closeable
@@ -40,10 +41,10 @@ internal class SpeechAudioLease(
         current?.interrupt?.invoke()
         current = this
         try {
-            context.registerReceiver(receiver, IntentFilter().apply {
+            ContextCompat.registerReceiver(context, receiver, IntentFilter().apply {
                 addAction(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
                 if (interruptOnScreenOff) addAction(Intent.ACTION_SCREEN_OFF)
-            }, Context.RECEIVER_NOT_EXPORTED)
+            }, ContextCompat.RECEIVER_NOT_EXPORTED)
             registered = true
             if (playback) requestPlaybackFocus(beforeFocus)
         } catch (error: RuntimeException) {

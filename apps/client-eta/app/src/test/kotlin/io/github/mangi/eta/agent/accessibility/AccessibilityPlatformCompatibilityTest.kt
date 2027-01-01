@@ -29,6 +29,7 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [34], application = Application::class)
 class AccessibilityPlatformCompatibilityTest {
     @Test
+    @Config(sdk = [31, 34])
     fun observationKeepsNodesWhenNoWindowCanBeCaptured() {
         withConnectedService { service ->
             val root = AccessibilityNodeInfo().apply {
@@ -70,6 +71,7 @@ class AccessibilityPlatformCompatibilityTest {
     }
 
     @Test
+    @Config(sdk = [31, 34])
     fun emptyWindowCaptureReleasesSubmissionCallback() {
         withConnectedService { service ->
             val submissions = AtomicInteger()
