@@ -55,7 +55,7 @@ private enum class TeamPage(val title: Int) {
 @Composable
 internal fun PcTeamScreen(onBack: () -> Unit) {
     val context = LocalContext.current.applicationContext
-    val api = remember { TeamApi() }
+    val api = remember(context) { TeamApi(context) }
     val store = remember(context) { TeamStore(context) }
     val sessionSync = remember(context, api) { TeamSessionSync(context, api) }
     val scope = rememberCoroutineScope()

@@ -1,5 +1,6 @@
 package io.github.mangi.eta.team
 
+import android.content.Context
 import io.github.mangi.eta.BuildConfig
 import java.io.IOException
 import java.net.Proxy
@@ -25,12 +26,14 @@ internal data class TeamConnection(val address: String, val deviceId: String, va
 
 internal class TeamApiError(val status: Int, val reason: String?) : IOException()
 
-internal class TeamApi {
+internal class TeamApi(context: Context) {
+    private val lan = TeamLanRoute(context, client)
+
     suspend fun pair(address: String, name: String, code: String): TeamConnection {
         val url = parseAddress(address)
         require(name.trim().length in 1..120 && code.trim().length in 1..128)
         val health = send(url, "/health")
-        if (health.text("service") != "Agents-PC Team coordination") {
+        if (health.text("service") != TEAM_COORDINATION_SERVICE) {
             throw TeamApiError(200, "UNEXPECTED_SERVICE")
         }
         val result = try {
@@ -89,7 +92,28 @@ internal class TeamApi {
         path: String,
         body: JSONObject? = null,
         query: Map<String, String> = emptyMap(),
-    ) = send(parseAddress(connection.address), path, connection.token, body, query)
+    ): JSONObject {
+        val url = parseAddress(connection.address)
+        val direct = lan.clientFor(
+            connection,
+            url,
+            discover = { send(url, "/network/local", connection.token, maxResponseBytes = 32L * 1024) },
+            probe = { send(url, "/health", routeClient = it, maxResponseBytes = 32L * 1024) },
+        )
+        if (direct != null) {
+            try {
+                return send(url, path, connection.token, body, query, routeClient = direct)
+            } catch (failure: IOException) {
+                if (failure is TeamApiError && failure.status < 500 && failure.reason != "INVALID_RESPONSE") {
+                    throw failure
+                }
+                lan.failed(direct)
+                // A local POST may have reached the server. Existing callers decide when to retry it.
+                if (body != null) throw failure
+            }
+        }
+        return send(url, path, connection.token, body, query)
+    }
 
     private suspend fun send(
         url: HttpUrl,
@@ -97,6 +121,8 @@ internal class TeamApi {
         token: String? = null,
         body: JSONObject? = null,
         query: Map<String, String> = emptyMap(),
+        routeClient: OkHttpClient? = null,
+        maxResponseBytes: Long = MAX_RESPONSE_BYTES,
     ): JSONObject = suspendCancellableCoroutine { continuation ->
         val target = url.newBuilder()
             .encodedPath(url.encodedPath.trimEnd('/') + path)
@@ -110,7 +136,7 @@ internal class TeamApi {
                 if (body != null) post(body.toString().toRequestBody(jsonType))
             }
             .build()
-        val requestClient = when {
+        val requestClient = routeClient ?: when {
             request.method == "GET" -> if (url.isHttps) readClient else debugLocalReadClient
             url.isHttps -> client
             else -> debugLocalClient
@@ -126,7 +152,7 @@ internal class TeamApi {
                 try {
                     val result = response.use {
                         if (!continuation.isActive) return
-                        readResponse(response)
+                        readResponse(response, maxResponseBytes)
                     }
                     if (continuation.isActive) continuation.resume(result)
                 } catch (error: IOException) {
@@ -136,9 +162,9 @@ internal class TeamApi {
         })
     }
 
-    private fun readResponse(response: Response): JSONObject {
+    private fun readResponse(response: Response, maxResponseBytes: Long): JSONObject {
         val source = response.body.source()
-        if (source.request(MAX_RESPONSE_BYTES + 1)) {
+        if (source.request(maxResponseBytes + 1)) {
             throw TeamApiError(response.code, "INVALID_RESPONSE")
         }
         val result = try {
