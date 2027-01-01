@@ -6,10 +6,10 @@ The client places navigation in a sidebar on wide windows and along the bottom o
 
 ## Start the service and pair Windows
 
-1. On the PC with the repository, install Node.js 22.5 or later. Choose an owner token of at least 32 bytes and keep it available for pairing and team administration.
-2. Double-click `start-coordination.cmd` in the repository root. Enter the owner token at the hidden prompt and leave the window open while the service runs. On a checkout on `F:`, the launcher defaults to `F:\Agents-PC-Team-data`. For an existing deployment, set `AGENTS_PC_TEAM_DATA_DIR` to its current data directory before launching.
+1. On the PC with the repository, install Node.js 22.5 or later.
+2. Double-click `start-coordination.cmd` in the repository root and leave the window open while the service runs. The launcher generates a new owner token on every run and prints it in the window for pairing and team administration. Existing device pairings continue to work when the service restarts with the same data directory. On a checkout on `F:`, the launcher defaults to `F:\Agents-PC-Team-data`. For an existing deployment, set `AGENTS_PC_TEAM_DATA_DIR` to its current data directory before launching.
 
-   You can also start the service directly from the repository root in PowerShell 7.
+   To use a fixed owner token, start the service directly from the repository root in PowerShell 7. Enter a token of at least 32 bytes.
 
    ```powershell
    $env:AGENTS_PC_TEAM_BOARD_TOKEN = Read-Host 'Coordination owner token' -MaskInput

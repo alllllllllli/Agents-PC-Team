@@ -10,17 +10,16 @@ if (-not $env:AGENTS_PC_TEAM_DATA_DIR -and [IO.Path]::GetPathRoot($repositoryRoo
     $env:AGENTS_PC_TEAM_DATA_DIR = 'F:\Agents-PC-Team-data'
 }
 
-if (-not $env:AGENTS_PC_TEAM_BOARD_TOKEN) {
-    $ownerToken = Read-Host 'Enter the owner token (at least 32 bytes)' -AsSecureString
-    $tokenBuffer = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($ownerToken)
-    try {
-        $env:AGENTS_PC_TEAM_BOARD_TOKEN = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($tokenBuffer)
-    } finally {
-        [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($tokenBuffer)
-        $ownerToken.Dispose()
-    }
+$tokenBytes = New-Object byte[] 32
+$random = [Security.Cryptography.RandomNumberGenerator]::Create()
+try {
+    $random.GetBytes($tokenBytes)
+    $env:AGENTS_PC_TEAM_BOARD_TOKEN = [Convert]::ToBase64String($tokenBytes)
+} finally {
+    $random.Dispose()
 }
 
+Write-Host "Owner token for this run: $env:AGENTS_PC_TEAM_BOARD_TOKEN"
 $service = Join-Path $repositoryRoot 'services\coordination\src\agents_pc_team_service.js'
 & $node.Source $service
 exit $LASTEXITCODE
