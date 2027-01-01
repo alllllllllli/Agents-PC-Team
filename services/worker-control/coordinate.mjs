@@ -218,6 +218,14 @@ export async function advanceRequest({ request, decide, requestId, memberRuntime
     })),
   };
   let planningRole = canPlan ? planRole : leadRole;
+  if (customer.collaboration_mode === 'swarm') {
+    planningRole += ' In swarm mode, workers on the same request can exchange direct messages while working. '
+      + 'Assign related tasks in parallel when appropriate and explain what information workers should exchange. '
+      + 'Only add a prerequisite when a worker needs an accepted result before starting.';
+  } else if (customer.collaboration_mode === 'captain') {
+    planningRole += ' In captain mode, members report to the lead and cannot contact peers directly. '
+      + 'When one task needs another worker’s result, declare it as an accepted prerequisite.';
+  }
   if (memoryCatalog.length > 0) {
     planningContext.available_memory = memoryCatalog;
     planningRole += ' An assignment may also include "memory_refs", an array of exact URIs from available_memory. '

@@ -22,6 +22,7 @@ const serviceTestFiles = [
   'test/product_task_workflow.test.mjs',
   'test/subagents.test.mjs',
   'test/customer_intake.test.mjs',
+  'test/swarm_worker_runtime.test.mjs',
   'test/automated_coordination.test.mjs',
   'test/openviking_memory.test.mjs',
   'test/v4_evidence_review.test.mjs',
