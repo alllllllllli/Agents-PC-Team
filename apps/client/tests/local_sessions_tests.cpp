@@ -12,6 +12,7 @@
 #include <QTemporaryDir>
 #include <QVariant>
 
+#include <algorithm>
 #include <stdexcept>
 #include <string>
 #include <iostream>
@@ -118,8 +119,8 @@ QJsonObject remote_record(
     const QString& device_id,
     const QString& source_session_id,
     const QString& revision,
-    bool deleted = false) {
-    const QString source = "codex";
+    bool deleted = false,
+    const QString& source = QStringLiteral("codex")) {
     return {
         {"id", device_id + "/" + source + "/" + source_session_id},
         {"account_id", account_id},
@@ -461,10 +462,14 @@ void test_remote_session_cursor_only_pages_survive_resume() {
             "A resumed pull should read only the last committed cursor");
 
     const auto final_page = apply_session_index_changes(path, "account-a", {
-        remote_change(2, remote_record("account-a", "device-a", "session-2", "rev-1")),
+        remote_change(2, remote_record("account-a", "device-eta", "session-2", "rev-1", false, "eta")),
     }, 2);
     require(final_page.ok() && final_page.cursor == 2 && final_page.records.size() == 2,
             "The final page should include all committed records after rolling back the invalid deletion");
+    const auto cached = read_cached_session_indexes(path, "account-a");
+    require(cached.ok() && std::ranges::any_of(cached.records, [](const RemoteSessionIndexRecord& record) {
+        return record.record_id == "device-eta/eta/session-2" && record.source == "eta";
+    }), "Windows should retain the source and ID of a synchronized Eta session");
 }
 
 void test_remote_session_cache_is_account_scoped_and_applies_changes_atomically() {
