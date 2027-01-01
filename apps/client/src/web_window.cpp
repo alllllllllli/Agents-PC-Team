@@ -79,9 +79,11 @@ WebWindow* WebWindow::instance_ = nullptr;
 
 WebWindow::WebWindow(QStackedWidget* pages, CustomerPage* customer, CoordinationNetwork* network, QLabel* service_status,
                      std::function<void(int)> navigate,
+                     std::function<QJsonObject()> setup_state, std::function<void(const QString&)> setup_action,
                      QList<QWidget*> settings_fields, QObject* parent)
     : QObject(parent), pages_(pages), customer_(customer), network_(network), service_status_(service_status),
       navigate_(std::move(navigate)),
+      setup_state_(std::move(setup_state)), setup_action_(std::move(setup_action)),
       settings_fields_(std::move(settings_fields)) {
     Q_ASSERT(!instance_);
     instance_ = this;
@@ -309,6 +311,7 @@ QString WebWindow::state() {
     return QString::fromUtf8(QJsonDocument(QJsonObject{
         {"page", page_index}, {"serviceStatus", service_status_->text()},
         {"connectionRoute", network_->route_label()},
+        {"setup", setup_state_()},
         {"content", content}, {"settings", settings_active_ ? content : QJsonArray{}},
         {"customer", customer_active ? QJsonValue(customer_state()) : QJsonValue(QJsonValue::Null)},
         {"dialog", dialog_state},
@@ -327,6 +330,13 @@ void WebWindow::dispatch_event(const QJsonObject& event) {
     auto* dialog = active_dialog();
     if (type == "customerSend") {
         if (!dialog && !settings_active_ && pages_->currentWidget() == customer_) customer_->send_chat_message(event);
+        return;
+    }
+    if (type == "setupAction") {
+        if (dialog || settings_active_ || pages_->currentWidget() != customer_) return;
+        const auto action = event.value("action").toString();
+        if (action == "settings") settings_active_ = true;
+        else setup_action_(action);
         return;
     }
     if (type == "navigate") {

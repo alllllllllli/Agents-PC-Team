@@ -4,6 +4,8 @@ Start a personal team on a Windows PC, then pair your Android client to the same
 
 The client places navigation in a sidebar on wide windows and along the bottom on narrow screens. Set the appearance for each device under **设置 → 外观**.
 
+On Windows and Android, open **客服 → 配置助手** for the built-in setup guide. It opens automatically on an unpaired device and works without a model account. Use it to check the coordination service, open pairing, configure your team roster, and find the session index. Enter your owner key and one-time pairing codes in the setup dialogs.
+
 ## Start the service and pair Windows
 
 1. On the PC with the repository, install Node.js 22.5 or later.

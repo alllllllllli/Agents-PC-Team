@@ -61,6 +61,7 @@ Agents-PC Team is available under the [MIT License](LICENSE). Imported coordinat
 - [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) and its [Sakura FRP fork branch](https://github.com/alllllllllli/dsh-Go/tree/codex/sakura-frp-relay) informed the client, device pairing, and relay design.
 - [dsh-html-panel](https://github.com/alllllllllli/dsh-html-panel), [dsh-hive-lite](https://github.com/alllllllllli/dsh-hive-lite), and [Living-Dream-DSH](https://github.com/alllllllllli/Living-Dream-DSH) informed the lead console, polling workers, and remote-access setup, respectively.
 - [Emil Kowalski's UI skills](https://github.com/emilkowalski/skills) informed the workspace appearance and interaction design.
+- [Microsoft Research Freehand](https://github.com/microsoft/FreeHand) informed the minimal design of the built-in setup assistant.
 - The client uses [Qt](https://www.qt.io/) for its C++ host, [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) on Windows, and [Android WebView](https://developer.android.com/reference/android/webkit/WebView) on Android. The Android client also uses [OpenSSL](https://openssl-library.org/) for HTTPS. The Windows ZIP carries the Qt and WebView2 notices under `licenses/`. The Android APK carries the Qt and OpenSSL notices under `assets/licenses/`.
 - The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.
 

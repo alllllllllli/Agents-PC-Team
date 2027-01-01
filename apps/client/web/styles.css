@@ -494,6 +494,9 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--muted); }
   font-size: 1.07rem;
 }
 .chat-thread-mode { color: var(--muted); font-size: .75rem; }
+.chat-header-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.chat-header-actions > .button { font-size: .82rem; min-block-size: 36px; }
+.chat-header-actions > [aria-pressed="true"] { background: var(--accent-soft); }
 .chat-history-toggle { display: none; }
 .chat-transcript {
   display: block;
@@ -543,6 +546,8 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--muted); }
 }
 .chat-progress.cardTitle[data-status] { font-size: .82rem; font-weight: 580; color: var(--muted); }
 .chat-thread-actions .button { font-size: .85rem; }
+.setup-suggestions { display: flex; flex-wrap: wrap; gap: 7px; }
+.setup-suggestions .button { font-size: .85rem; }
 .chat-footer {
   min-inline-size: 0;
   padding: 6px clamp(18px, 4vw, 42px) 18px;
@@ -744,6 +749,7 @@ input::placeholder, textarea::placeholder { opacity: 1; color: var(--muted); }
   }
   .customer-workspace.history-open .chat-history { display: grid; }
   .chat-history-toggle { display: inline-flex; flex: 0 0 auto; min-block-size: 38px; font-size: .8rem; }
+  .chat-header-actions { gap: 4px; }
   .chat-history-controls .button, .chat-new { min-block-size: 44px; }
   .chat-header { min-block-size: 52px; padding: 6px 10px 6px 14px; }
   .chat-transcript { padding: 11px 13px; }

@@ -63,8 +63,11 @@
                   <div id="customer-thread-mode" class="chat-thread-mode" hidden></div>
                   <h2 id="customer-thread-title">新建对话</h2>
                 </div>
-                <button type="button" id="customer-history-toggle" class="button button-secondary chat-history-toggle"
-                  aria-controls="customer-history" aria-expanded="false">对话记录</button>
+                <div class="chat-header-actions">
+                  <button type="button" id="customer-setup" class="button button-quiet" aria-pressed="false" hidden>配置助手</button>
+                  <button type="button" id="customer-history-toggle" class="button button-secondary chat-history-toggle"
+                    aria-controls="customer-history" aria-expanded="false">对话记录</button>
+                </div>
               </header>
               <div id="customer-content" class="view-content chat-transcript" data-content="customer"
                 data-loading-label="正在连接应用…" tabindex="0" aria-label="对话消息"></div>

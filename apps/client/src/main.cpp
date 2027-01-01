@@ -211,6 +211,7 @@ public:
         session_device_input_->setAccessibleName("设备标识");
         session_token_input_->setAccessibleName("设备凭证");
         auto* bridge = new WebWindow(pages_, customer_page_, network_, service_status_, [this](int index) { select_page(index); },
+            [this] { return setup_state(); }, [this](const QString& action) { run_setup_action(action); },
             {endpoint_input_, token_input_, task_actor_input_, session_account_input_, session_device_input_,
              session_token_input_, session_auto_sync_}, this);
         setCentralWidget(create_html_host(*bridge, this));
@@ -233,6 +234,7 @@ public:
             team_state_->setText(token.trimmed().isEmpty()
                 ? "配对此设备，或在“会话”页输入已有设备凭证。" : "设备凭证已更新，等待刷新团队名册。");
             update_customer_connection();
+            schedule_setup_check();
         });
         connect(session_account_input_, &QLineEdit::editingFinished, this, [this] { update_customer_connection(); });
         connect(token_input_, &QLineEdit::textChanged, this, [this](const QString& token) {
@@ -247,6 +249,7 @@ public:
             set_task_state("服务地址已更新，请刷新任务。", false);
             team_state_->setText("更新服务地址后请刷新名册，或为新服务配对设备。");
             update_customer_connection();
+            schedule_setup_check();
         });
         if (const auto restored = read_paired_device(device_service_url(endpoint_input_->text()))) {
             session_account_input_->setText(restored->account_id);
@@ -268,15 +271,82 @@ public:
         team_timer->start();
         set_task_state("填写协调服务地址后刷新任务。派发和验收需要拥有者写密钥。", false);
         update_customer_connection();
+        schedule_setup_check();
     }
 
 private:
     void select_page(int index) {
         pages_->setCurrentIndex(index);
-        if (index == 0) customer_page_->refresh();
+        if (index == 0) {
+            customer_page_->refresh();
+            if (setup_connection_ != "reachable") schedule_setup_check();
+        }
         if (index == 1) refresh_team_roster(true);
         if (index == 2) load_tasks();
         if (index == 3) load_local_sessions();
+    }
+
+    QByteArray setup_device_token(const QUrl& endpoint) const {
+        return !endpoint.isEmpty() && endpoint == credential_endpoint_
+            ? session_token_input_->text().trimmed().toUtf8() : QByteArray{};
+    }
+
+    QJsonObject setup_state() const {
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        return {{"endpoint", endpoint.toString()}, {"connection", setup_connection_}, {"device", setup_device_},
+                {"platform", local_device_platform()}, {"hasDeviceCredential", !setup_device_token(endpoint).isEmpty()},
+                {"canLaunchService", false}};
+    }
+
+    void schedule_setup_check() {
+        ++setup_check_version_;
+        const auto endpoint = device_service_url(endpoint_input_->text());
+        setup_connection_ = endpoint.isEmpty() ? "misconfigured" : "checking";
+        setup_device_ = setup_device_token(endpoint).isEmpty() ? "unpaired" : "checking";
+        if (endpoint.isEmpty()) return;
+        const auto version = setup_check_version_;
+        QTimer::singleShot(250, this, [this, endpoint, version] {
+            if (version == setup_check_version_) check_setup_connection(endpoint, version);
+        });
+    }
+
+    void check_setup_connection(const QUrl& endpoint, quint64 version) {
+        auto request = device_request(endpoint, "/health");
+        request.setTransferTimeout(4000);
+        auto* reply = network_->get(request);
+        connect(reply, &QNetworkReply::finished, this, [this, reply, endpoint, version] {
+            const auto result = read_device_reply(reply);
+            if (version != setup_check_version_) return;
+            if (!result.error.isEmpty() || !result.body.value("ok").toBool()
+                || result.body.value("service").toString() != "Agents-PC Team coordination") {
+                setup_connection_ = "unreachable";
+                if (setup_device_ == "checking") setup_device_ = "unverified";
+                return;
+            }
+            setup_connection_ = "reachable";
+            const auto token = setup_device_token(endpoint);
+            if (token.isEmpty()) return;
+            auto roster_request = device_request(endpoint, "/team/roster", token);
+            roster_request.setTransferTimeout(4000);
+            auto* roster = network_->get(roster_request);
+            connect(roster, &QNetworkReply::finished, this, [this, roster, version] {
+                const auto status = roster->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+                const auto result = read_device_reply(roster);
+                if (version != setup_check_version_) return;
+                if (status == 401 || status == 403) setup_device_ = "rejected";
+                else if (result.error.isEmpty() && result.body.value("devices").isArray()) setup_device_ = "paired";
+                else setup_device_ = "unverified";
+            });
+        });
+    }
+
+    void run_setup_action(const QString& action) {
+        if (action == "check") schedule_setup_check();
+        if (action == "sessions") select_page(3);
+        if (action == "team" || action == "pair" || action == "issueCode" || action == "addMember") select_page(1);
+        if (action == "pair") pair_device();
+        if (action == "issueCode") team_issue_code_->click();
+        if (action == "addMember") team_add_member_->click();
     }
 
 
@@ -317,13 +387,13 @@ private:
         refresh->setMinimumHeight(36);
         connect(refresh, &QPushButton::clicked, this, [this] { refresh_team_roster(true); });
         team_connection_row->addWidget(refresh);
-        auto* issue_code = new QPushButton("生成配对码…", page);
+        auto* issue_code = team_issue_code_ = new QPushButton("生成配对码…", page);
         issue_code->setMinimumHeight(36);
         connect(issue_code, &QPushButton::clicked, this, [this, issue_code] { issue_pairing_code(issue_code); });
         team_connection_row->addWidget(issue_code);
         layout->addLayout(team_connection_row);
 
-        auto* add_member = new QPushButton("添加团队成员…", page);
+        auto* add_member = team_add_member_ = new QPushButton("添加团队成员…", page);
         add_member->setMinimumHeight(36);
         connect(add_member, &QPushButton::clicked, this, [this, add_member] { prepare_team_member(add_member); });
         layout->addWidget(add_member, 0, Qt::AlignLeft);
@@ -2261,6 +2331,8 @@ private:
     QLineEdit* task_actor_input_{};
     QLineEdit* team_endpoint_input_{};
     QLabel* team_state_{};
+    QPushButton* team_issue_code_{};
+    QPushButton* team_add_member_{};
     QTreeWidget* team_roster_{};
     QLabel* team_detail_{};
     QPushButton* open_member_task_button_{};
@@ -2272,6 +2344,9 @@ private:
     bool roster_request_in_progress_{};
     bool roster_refresh_pending_{};
     bool assignment_roster_pending_{};
+    QString setup_connection_ = "checking";
+    QString setup_device_ = "unpaired";
+    quint64 setup_check_version_{};
     QLabel* task_state_{};
     QVBoxLayout* task_cards_layout_{};
     QLabel* service_status_{};

@@ -26,6 +26,7 @@ const chatModeControl = document.getElementById("customer-mode-control");
 const chatModeDescription = document.getElementById("customer-mode-description");
 const chatSend = document.getElementById("customer-send");
 const chatNew = document.getElementById("customer-new");
+const chatSetup = document.getElementById("customer-setup");
 const chatHistoryToggle = document.getElementById("customer-history-toggle");
 const teamModes = {
   captain: {label: "队长模式", description: "队长派活，子代理只与队长沟通"},
@@ -52,6 +53,10 @@ let composing = false;
 let ready = false;
 let stateTimer;
 let chatState;
+let setupState;
+let setupOpen;
+let setupDraft = "";
+const setupTurns = [];
 let activeChatId = null;
 let pendingChat = null;
 let chatSequence = 0;
@@ -347,7 +352,7 @@ function renderChatHistory(requests, controls) {
     button.dataset.chatId = request.id;
     const title = threadTitle(request);
     button.title = title;
-    if (activeChatId === request.id) button.setAttribute("aria-current", "true");
+    if (!setupOpen && activeChatId === request.id) button.setAttribute("aria-current", "true");
     button.append(element("strong", "", title));
     const historyDetail = [requestStatuses[request.status], teamModes[request.mode]?.label,
       request.updatedAt > 0 && request.updatedAt <= maxDateMillis ? messageTime.format(request.updatedAt) : null].filter(Boolean).join(" · ");
@@ -377,7 +382,8 @@ function renderChatTranscript(request) {
       const message = element("article", "chat-message");
       message.dataset.key = "turn-" + index;
       message.dataset.speaker = turn.role;
-      const author = element("p", "chat-message-author", turn.role === "user" ? "需求方" : "客服");
+      const author = element("p", "chat-message-author", turn.role === "user"
+        ? (request.assistantName ? "你" : "需求方") : request.assistantName || "客服");
       if (turn.at > 0 && turn.at <= maxDateMillis) {
         const time = element("time", "", messageTime.format(turn.at));
         time.dateTime = new Date(turn.at).toISOString();
@@ -400,6 +406,18 @@ function renderChatTranscript(request) {
       appendNodes(tools, request.actions, false);
       messages.append(tools);
     }
+    if (request.setupActions) {
+      const suggestions = element("div", "setup-suggestions");
+      suggestions.setAttribute("aria-label", "配置操作");
+      for (const [action, label] of Object.entries(request.setupActions)) {
+        const button = element("button", "button button-secondary", label);
+        button.dataset.key = action;
+        button.dataset.setupAction = action;
+        button.type = "button";
+        suggestions.append(button);
+      }
+      messages.append(suggestions);
+    }
     draft.append(messages);
   } else {
     const empty = element("div", "chat-empty");
@@ -417,7 +435,89 @@ function showChatMode() {
   chatModeDescription.textContent = teamModes[chatMode.value].description;
 }
 
+function setupStatusText() {
+  const {connection, device, endpoint, platform} = setupState;
+  if (connection === "misconfigured") return "请先填写协调服务地址。本机 Windows 可以用 http://127.0.0.1:13090，手机需要可访问的 HTTPS 地址。";
+  if (connection === "unreachable") {
+    return platform === "android"
+      ? "手机连不上协调服务。请确认电脑上的服务已启动，手机填的是同一服务可访问的 HTTPS 地址。"
+      : "连不上协调服务。如果服务在这台电脑上，请打开「启动服务端」；如果服务在别处，请核对 HTTPS 地址。";
+  }
+  if (connection !== "reachable") return "正在检查协调服务连接…";
+  const service = `协调服务可访问（${endpoint}）。`;
+  if (device === "paired") return service + "这台设备已配对。接下来可以在团队页设置主 Agent 和成员，再到会话页同步索引。";
+  if (device === "rejected") return service + "服务拒绝了此设备的凭证。请用新配对码重新配对。";
+  if (device === "checking") return service + "正在验证此设备的凭证…";
+  if (device === "unverified") return service + "设备凭证暂时无法验证，你可以重新检查。";
+  return service + "这台设备还没配对。配对码由服务拥有者生成，在 10 分钟内使用一次。";
+}
+
+function setupActions() {
+  const actions = {check: "检查连接", settings: "打开连接设置"};
+  if (setupState.canLaunchService && setupState.connection === "unreachable") actions.launchService = "启动本机服务";
+  if (setupState.connection === "reachable") {
+    if (setupState.device === "paired") {
+      actions.addMember = "设置团队成员";
+      actions.sessions = "打开会话索引";
+    } else if (setupState.device !== "checking") {
+      actions.pair = "配对此设备";
+    }
+    if (setupState.platform === "windows") actions.issueCode = "生成配对码";
+  }
+  return actions;
+}
+
+function setupAnswer(text) {
+  if (/配对码|密钥|凭证|401|unauthorized|invalid|expired|already used/iu.test(text)) {
+    return "拥有者密钥用来签发配对码。使用「启动服务端」启动的服务每次运行都会生成新密钥。请用本次启动窗口中的密钥生成配对码，再把新码填进要配对的设备。每台设备单独签发一个码。";
+  }
+  if (/安卓|手机|远程|公网|局域网|https|android|frp/iu.test(text)) {
+    return "让手机和电脑填写同一个可访问的 HTTPS 协调服务地址。手机上的 127.0.0.1 指向手机自己。电脑上生成一个新配对码，再到手机上配对。";
+  }
+  if (/会话|索引|同步|codex|opencode|workbuddy|deepseek/iu.test(text)) {
+    return "设备配对后，先在来源设备的「会话」页点击「扫描并同步索引」，再在另一台设备点击「更新跨设备索引」。";
+  }
+  if (/主\s*agent|成员|队长|蜂群|派活|worker|团队/iu.test(text)) {
+    return "先在「团队」创建主 Agent，再把固定成员绑定到各自已配对的设备。运行设备 Worker 后，就能在客服对话选择队长或蜂群模式并提交需求。";
+  }
+  if (/配对/iu.test(text)) return "点击「配对此设备」，填写服务拥有者为这台设备签发的配对码。";
+  if (/启动|端口|服务端|服务器/iu.test(text)) return "在服务所在的 Windows 电脑打开「启动服务端」。默认本机地址是 http://127.0.0.1:13090。窗口会显示实际地址和本次启动的拥有者密钥。";
+  if (/连接|状态|进度|怎么开始|怎么配置|^开始$|^检查$|health|status/iu.test(text)) {
+    send("setupAction", {action: "check"});
+    return "我会重新检查当前地址和设备凭证。";
+  }
+  return "我可以帮你检查服务连接、配对设备、设置主 Agent 和成员，或同步会话索引。你可以直接点击下面的配置操作。";
+}
+
+function renderSetup() {
+  renderChatTranscript({id: "local-setup", assistantName: "配置助手", actions: [], setupActions: setupActions(), messages: [
+    {role: "assistant", text: "我可以带你连接服务、配对设备和设置团队。密钥和配对码请填写在对应的窗口。"},
+    ...setupTurns,
+    {role: "assistant", text: setupStatusText()}
+  ]});
+  chatTitle.textContent = "配置助手";
+  chatThreadMode.hidden = true;
+  chatComposer.hidden = false;
+  chatComposer.setAttribute("aria-label", "发送给配置助手");
+  chatModeControl.hidden = true;
+  chatInput.placeholder = "问我怎么连接、配对或同步…";
+  chatInput.maxLength = 600;
+  if (chatActiveDraft !== "setup") {
+    chatActiveDraft = "setup";
+    chatInput.value = setupDraft;
+  }
+  chatInput.disabled = false;
+  chatInput.readOnly = false;
+  chatComposer.setAttribute("aria-busy", "false");
+  chatStatus.hidden = true;
+  updateChatSend();
+}
+
 function updateChatSend() {
+  if (setupOpen) {
+    chatSend.disabled = !chatInput.value.trim();
+    return;
+  }
   chatSend.disabled = chatInput.disabled || chatComposer.hidden || !!pendingChat
     || !!chatState?.composer.busy || !chatInput.value.trim();
 }
@@ -425,17 +525,24 @@ function updateChatSend() {
 function renderChat() {
   if (!chatState) return;
   const {threads, composer, controls, notice} = chatState;
-  const request = threads.find(item => item.id === activeChatId) || (controls.owner ? threads[0] : undefined);
-  activeChatId = request?.id || null;
+  const request = !setupOpen && (threads.find(item => item.id === activeChatId) || (controls.owner ? threads[0] : undefined));
+  if (!setupOpen) activeChatId = request?.id || null;
   renderChatHistory(threads, [controls.refresh, controls.role, controls.older].filter(Boolean));
+  chatSetup.hidden = !setupState;
+  chatSetup.setAttribute("aria-pressed", String(!!setupOpen));
+  chatNew.hidden = !composer.visible;
+  chatNew.disabled = !ready;
+  if (setupOpen) {
+    renderSetup();
+    return;
+  }
   renderChatTranscript(request);
   chatTitle.textContent = request ? threadTitle(request) : controls.owner ? "客服对话" : "新建对话";
   chatThreadMode.hidden = !request?.mode || !Object.hasOwn(teamModes, request.mode);
   if (!chatThreadMode.hidden) chatThreadMode.textContent = teamModes[request.mode].label;
-  chatNew.hidden = !composer.visible;
-  chatNew.disabled = !ready;
   const answer = !!request?.pendingReply;
   chatComposer.hidden = !composer.visible || (!!request && !answer);
+  chatComposer.setAttribute("aria-label", "发送给客服");
   chatModeControl.hidden = answer;
   chatInput.placeholder = answer ? "回复客服的补充问题…" : "告诉客服你想完成什么…";
   chatInput.maxLength = answer ? 2000 : 4000;
@@ -455,13 +562,17 @@ function renderChat() {
   updateChatSend();
 }
 
-function receiveChat(state) {
+function receiveChat(state, setup) {
   if (!state) return;
+  if (setup) {
+    setupState = setup;
+    setupOpen ??= !setup.hasDeviceCredential;
+  }
   if (chatState && chatState.scope !== state.scope) {
     pendingChat = null;
     activeChatId = null;
     chatDrafts.clear();
-    chatInput.value = "";
+    if (chatActiveDraft !== "setup") chatInput.value = "";
   }
   if (chatState && chatState.controls.owner !== state.controls.owner) activeChatId = null;
   chatState = state;
@@ -479,7 +590,8 @@ function receiveChat(state) {
 
 chatMode.addEventListener("change", showChatMode);
 chatInput.addEventListener("input", () => {
-  if (chatInput.value) chatDrafts.set(chatActiveDraft, chatInput.value);
+  if (setupOpen) setupDraft = chatInput.value;
+  else if (chatInput.value) chatDrafts.set(chatActiveDraft, chatInput.value);
   else chatDrafts.delete(chatActiveDraft);
   updateChatSend();
 });
@@ -491,9 +603,20 @@ chatInput.addEventListener("keydown", event => {
 });
 chatComposer.addEventListener("submit", event => {
   event.preventDefault();
-  if (chatSend.disabled || pendingChat) return;
+  if (chatSend.disabled) return;
   const text = chatInput.value.trim();
   if (!text || text.length > chatInput.maxLength) return;
+  if (setupOpen) {
+    const masked = /[A-Za-z0-9_+/=-]{20,}/.test(text);
+    const reply = masked ? "请在对应的密钥或配对码窗口填写这段内容。" : setupAnswer(text);
+    setupTurns.push({role: "user", text: masked ? "〔内容已隐藏〕" : text}, {role: "assistant", text: reply});
+    if (setupTurns.length > 20) setupTurns.splice(0, 2);
+    setupDraft = "";
+    chatInput.value = "";
+    renderChat();
+    return;
+  }
+  if (pendingChat) return;
   const clientId = Date.now().toString(36) + "-" + (++chatSequence);
   pendingChat = {id: clientId, draftKey: chatActiveDraft};
   const thread = chatActiveDraft === null ? null : chatState.threads.find(item => item.id === activeChatId);
@@ -504,10 +627,21 @@ chatComposer.addEventListener("submit", event => {
   renderChat();
 });
 chatNew.addEventListener("click", () => {
+  setupOpen = false;
   activeChatId = null;
   historyOpen(false);
   renderChat();
   if (!chatInput.disabled) chatInput.focus();
+});
+chatSetup.addEventListener("click", () => {
+  setupOpen = !setupOpen;
+  historyOpen(false);
+  renderChat();
+});
+chatTranscript.addEventListener("click", event => {
+  const button = event.target.closest("button[data-setup-action]");
+  if (!setupOpen || !button || !Object.hasOwn(setupActions(), button.dataset.setupAction)) return;
+  send("setupAction", {action: button.dataset.setupAction});
 });
 chatHistoryToggle.addEventListener("click", () => {
   const open = chatHistoryToggle.getAttribute("aria-expanded") !== "true";
@@ -526,6 +660,7 @@ chatThreads.addEventListener("click", event => {
   const thread = event.target.closest("button[data-chat-id]");
   if (!thread) return;
   const wasOpen = chatHistoryToggle.getAttribute("aria-expanded") === "true";
+  setupOpen = false;
   activeChatId = thread.dataset.chatId;
   historyOpen(false);
   renderChat();
@@ -595,9 +730,9 @@ function receive(event) {
     : /已连接|在线|正常/.test(state.serviceStatus) ? "online" : "";
   mobileServiceStatus.dataset.state = statusDot.dataset.state;
 
-  const snapshot = JSON.stringify(pageIndex === 0 ? state.customer : state.content);
+  const snapshot = JSON.stringify(pageIndex === 0 ? [state.customer, state.setup] : state.content);
   if (snapshot !== contentSnapshot) {
-    if (pageIndex === 0) receiveChat(state.customer);
+    if (pageIndex === 0) receiveChat(state.customer, state.setup);
     else renderContent(mounts[pageIndex], state.content, pageIndex === 4);
     contentSnapshot = snapshot;
   }

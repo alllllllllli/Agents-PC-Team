@@ -27,6 +27,7 @@ class WebWindow final : public QObject {
 public:
     WebWindow(QStackedWidget* pages, CustomerPage* customer, CoordinationNetwork* network, QLabel* service_status,
               std::function<void(int)> navigate,
+              std::function<QJsonObject()> setup_state, std::function<void(const QString&)> setup_action,
               QList<QWidget*> settings_fields, QObject* parent = nullptr);
     ~WebWindow() override;
 
@@ -65,6 +66,8 @@ private:
     CoordinationNetwork* network_;
     QLabel* service_status_;
     std::function<void(int)> navigate_;
+    std::function<QJsonObject()> setup_state_;
+    std::function<void(const QString&)> setup_action_;
     QList<QWidget*> settings_fields_;
     QList<QPointer<QDialog>> dialogs_;
     QHash<QString, QPointer<QWidget>> controls_;
