@@ -237,27 +237,20 @@ impl LanRoute {
             state.probe_after = Some(Instant::now() + PROBE_INTERVAL);
         }
     }
+}
 
-    pub(super) fn label(&self, origin: &Url) -> &'static str {
-        if self
-            .state
-            .lock()
-            .is_ok_and(|state| state.selected.is_some())
+pub(super) fn saved_label(origin: &Url) -> &'static str {
+    match origin.host_str() {
+        Some(host)
+            if host == "localhost"
+                || host
+                    .trim_matches(['[', ']'])
+                    .parse::<IpAddr>()
+                    .is_ok_and(|ip| ip.is_loopback()) =>
         {
-            return "lan";
+            "local"
         }
-        match origin.host_str() {
-            Some(host)
-                if host == "localhost"
-                    || host
-                        .trim_matches(['[', ']'])
-                        .parse::<IpAddr>()
-                        .is_ok_and(|ip| ip.is_loopback()) =>
-            {
-                "local"
-            }
-            _ => "configured",
-        }
+        _ => "configured",
     }
 }
 
@@ -345,14 +338,11 @@ mod tests {
     #[test]
     #[ignore = "requires an isolated HTTPS fixture"]
     fn https_route_identity_and_fallback() {
-        let fixture = std::env::var("AGENTS_PC_TEAM_TEST_LAN_FIXTURE").unwrap();
+        let certificate = std::env::var_os("AGENTS_PC_TEAM_TEST_LAN_CERT").unwrap();
         let port = |kind| std::env::var(kind).unwrap().parse::<u16>().unwrap();
         let origin_port = port("AGENTS_PC_TEAM_TEST_LAN_ORIGIN_PORT");
         let candidate_port = port("AGENTS_PC_TEAM_TEST_LAN_CANDIDATE_PORT");
-        let root = reqwest::Certificate::from_pem(
-            &std::fs::read(std::path::Path::new(&fixture).join("server-cert.pem")).unwrap(),
-        )
-        .unwrap();
+        let root = reqwest::Certificate::from_pem(&std::fs::read(certificate).unwrap()).unwrap();
         tauri::async_runtime::block_on(async {
             let origin = Url::parse(&format!("https://team.example.test:{origin_port}")).unwrap();
             let candidate = Candidate {
@@ -409,20 +399,31 @@ mod tests {
                 connection: Mutex::new(Ok(None)),
             };
             let auth = Authorization::Device(&connection.token);
-            let result = coordination
+            let (result, direct) = coordination
                 .request_selected(&connection, Some(valid.clone()), "/demo", auth, None)
                 .await
                 .unwrap();
             assert_eq!(result["via"], "lan");
+            assert!(direct);
             assert_eq!(result["host"], format!("team.example.test:{origin_port}"));
             assert_eq!(result["sni"], "team.example.test");
             assert_eq!(result["credential"], true);
 
-            let result = coordination
+            let (result, direct) = coordination
                 .request_selected(&connection, Some(valid.clone()), "/drop-get", auth, None)
                 .await
                 .unwrap();
             assert_eq!(result["via"], "origin");
+            assert!(!direct);
+            assert!(connection.lan.state.lock().unwrap().selected.is_none());
+
+            connection.lan.state.lock().unwrap().selected = Some(valid.clone());
+            let (result, direct) = coordination
+                .request_selected(&connection, Some(valid.clone()), "/gateway-get", auth, None)
+                .await
+                .unwrap();
+            assert_eq!(result["via"], "origin");
+            assert!(!direct);
             assert!(connection.lan.state.lock().unwrap().selected.is_none());
 
             connection.lan.state.lock().unwrap().selected = Some(valid.clone());

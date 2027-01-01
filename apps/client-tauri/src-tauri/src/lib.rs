@@ -185,6 +185,11 @@ impl Coordination {
             .await
             .map_err(|_| RequestError::Transport("无法连接协调服务，请检查地址和连接。"))?;
         let status = response.status();
+        if direct && (status.is_server_error() || status.is_redirection()) {
+            return Err(RequestError::Gateway(format!(
+                "局域网协调服务不可用（HTTP {status}）。"
+            )));
+        }
         let mut bytes = Vec::new();
         let max_response = if network_probe {
             32 * 1024
@@ -200,11 +205,6 @@ impl Coordination {
                 return Err(RequestError::Response("服务响应过长。".to_owned()));
             }
             bytes.extend_from_slice(&chunk);
-        }
-        if direct && (status.is_server_error() || status.is_redirection()) {
-            return Err(RequestError::Gateway(format!(
-                "局域网协调服务不可用（HTTP {status}）。"
-            )));
         }
         let result: Value = serde_json::from_slice(&bytes).map_err(|_| {
             RequestError::Response(format!("协调服务返回了未知格式（HTTP {status}）。"))
@@ -234,8 +234,20 @@ impl Coordination {
         body: Option<Value>,
     ) -> Reply<Value> {
         let route = session.lan.select(self, session).await;
-        self.request_selected(session, route, path, authorization, body)
-            .await
+        let (mut response, direct) = self
+            .request_selected(session, route, path, authorization, body)
+            .await?;
+        if path == "/team/roster"
+            && let Some(object) = response.as_object_mut()
+        {
+            let label = if direct {
+                "lan"
+            } else {
+                lan_route::saved_label(&session.endpoint)
+            };
+            object.insert("connection_route".to_owned(), json!(label));
+        }
+        Ok(response)
     }
 
     async fn request_selected(
@@ -245,7 +257,7 @@ impl Coordination {
         path: &str,
         authorization: Authorization<'_>,
         body: Option<Value>,
-    ) -> Reply<Value> {
+    ) -> Reply<(Value, bool)> {
         let write = body.is_some();
         if let Some(route) = route {
             match route.request(path, authorization, body).await {
@@ -254,15 +266,18 @@ impl Coordination {
                     if write {
                         return Err(error.into());
                     }
-                    return self
+                    let response = self
                         .request(&session.endpoint, path, authorization, None)
-                        .await;
+                        .await?;
+                    return Ok((response, false));
                 }
-                response => return Ok(response?),
+                response => return Ok((response?, true)),
             }
         }
-        self.request(&session.endpoint, path, authorization, body)
-            .await
+        let response = self
+            .request(&session.endpoint, path, authorization, body)
+            .await?;
+        Ok((response, false))
     }
 
     fn paired_connection(&self) -> Reply<Connection> {
@@ -388,22 +403,7 @@ fn disconnect(state: State<'_, Coordination>) -> Reply<()> {
 
 #[tauri::command]
 async fn team_roster(state: State<'_, Coordination>) -> Reply<Value> {
-    let session = state.paired_connection()?;
-    let mut roster = state
-        .request_paired(
-            &session,
-            "/team/roster",
-            Authorization::Device(&session.token),
-            None,
-        )
-        .await?;
-    if let Some(object) = roster.as_object_mut() {
-        object.insert(
-            "connection_route".to_owned(),
-            json!(session.lan.label(&session.endpoint)),
-        );
-    }
-    Ok(roster)
+    state.paired_request("/team/roster", None).await
 }
 
 #[tauri::command]
