@@ -43,6 +43,7 @@ apps/
   client/              Shared HTML interface and Windows/Android C++/Qt host
 services/
   coordination/        Task dispatch, handoff, leases, and acceptance
+  coordination-rust/   Standalone coordination preview
   worker-control/      Device worker for assigned Codex and OpenCode tasks
   connectivity/        Sakura FRP administration and HTTPS endpoint probe
 packages/
@@ -165,7 +166,9 @@ On Windows, an installed OpenCode desktop client can provide `opencode-cli.exe`.
 
 Codex and OpenCode workers can delegate work to [temporary subagents](docs/temporary-subagents.md) on the same device and review their evidence before submitting the parent task.
 
-Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build the Windows client ZIP with its Qt dependencies. The coordination service and worker run from this repository.
+Run `tools/package-windows.ps1 -CMakeExecutable $cmake -QtRoot $env:AGENTS_PC_TEAM_QT_ROOT` to build the Windows client ZIP with its Qt dependencies. Add `-IncludeCoordinationPreview` from an x64 MSVC developer terminal to also bundle the standalone Rust service and its launcher. The existing Node coordination service and worker run from this repository.
+
+The [Rust coordination preview](services/coordination-rust/README.md) has its own build, startup, and recovery instructions.
 
 ## Back up a Git checkpoint
 
