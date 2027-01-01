@@ -11,7 +11,7 @@ Use a dedicated SakuraFrp TCP tunnel and a Sakura `nyat.app` hostname for a publ
 3. In **子域绑定**, apply for a `nyat.app` subdomain and bind a hostname to the new tunnel. Start or restart the tunnel and wait for the launcher log to confirm it loaded the certificate for that hostname. Sakura documents this in its [domain binding guide](https://doc.natfrp.com/bestpractice/domain-bind.html).
 4. Run the [HTTPS endpoint probe](#check-a-coordination-endpoint) against the HTTPS address printed by the launcher, including the public port. Use that same address in Windows Tauri and Android Eta, then follow the [public acceptance checks](acceptance.md#verify-the-public-https-deployment) from a separate network.
 
-For automatic LAN routing as well, provide a LAN-side HTTPS listener trusted for the same hostname and set `AGENTS_PC_TEAM_LAN_PORT` to its port, or use the service-managed TLS setup below for both routes.
+For automatic LAN routing, enable Sakura's [local access feature](https://doc.natfrp.com/frpc/manual.html#feature-local-access) on the same TCP tunnel. It listens on the public port on the frpc host and uses the same certificate for LAN traffic. Set `AGENTS_PC_TEAM_LAN_PORT` to that port and restart coordination so the apps can discover it. Limit the frpc listener to the intended LAN interface or restrict inbound traffic to the LAN with the host firewall. Keep the `nyat.app` HTTPS address configured in both apps. They use the same hostname for TLS validation when connecting directly to the LAN address.
 
 ## Start the HTTPS listener
 
