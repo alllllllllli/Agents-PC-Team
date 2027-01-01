@@ -956,7 +956,7 @@ private:
         token_input_->setPlaceholderText("服务密钥（当前进程内）");
         token_input_->setEchoMode(QLineEdit::Password);
         task_actor_input_ = new QLineEdit(page);
-        task_actor_input_->setPlaceholderText("任务操作者 ID（创建者或认领人）");
+        task_actor_input_->setPlaceholderText("旧版任务板操作者 ID");
         auto* refresh = new QPushButton("刷新任务", page);
         connection_row->addWidget(endpoint_input_, 3);
         connection_row->addWidget(token_input_, 2);
@@ -985,9 +985,9 @@ private:
         layout->addLayout(connection_row);
         auto* task_actions = new QBoxLayout(QBoxLayout::LeftToRight);
         auto* assign_task = new QPushButton("派发给设备…", page);
-        auto* create_task = new QPushButton("新建任务", page);
-        create_task->setProperty("primaryAction", true);
-        auto* claim_task = new QPushButton("认领任务 ID…", page);
+        assign_task->setProperty("primaryAction", true);
+        auto* create_task = new QPushButton("旧版任务板：新建任务…", page);
+        auto* claim_task = new QPushButton("旧版任务板：认领任务…", page);
         connect(assign_task, &QPushButton::clicked, this, [this] { prepare_assignment(); });
         connect(create_task, &QPushButton::clicked, this, [this] { create_service_task(); });
         connect(claim_task, &QPushButton::clicked, this, [this] { prompt_claim_task(); });
@@ -1064,7 +1064,7 @@ private:
         auto* reply = network_->post(request, QJsonDocument(body).toJson(QJsonDocument::Compact));
         active_task_write_request_ = reply;
         connect(reply, &QNetworkReply::finished, this,
-                [this, reply, endpoint, token, success_message, pending_request_key, product_assignment,
+                [this, reply, endpoint, token, path, success_message, pending_request_key, product_assignment,
                  from_customer, report] {
             if (active_task_write_request_ != reply) {
                 reply->deleteLater();
@@ -1089,6 +1089,12 @@ private:
                     const auto service_message = error.value("message").toString();
                     const auto hint = error.value("hint").toString();
                     const auto code = error.value("code").toString();
+                    if (status == 404 && code == "NO_ROUTE" && (path == "/task/create" || path == "/task/claim")) {
+                        if (connection_unchanged) {
+                            report("当前协调服务使用设备派发。请在任务页选择「派发给设备」，由配对设备领取任务。", true);
+                        }
+                        return;
+                    }
                     if (!service_message.isEmpty()) {
                         message = code.isEmpty()
                             ? QString("任务操作失败：%1").arg(service_message)
