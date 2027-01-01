@@ -25,7 +25,11 @@ Local file paths remain in the device-local catalog. A record with the same ID f
 
 The local OpenCode installation also has an `ai.opencode.desktop\drafts.sqlite` database. Its observed schema contains draft and application state tables. It has not been identified as the session index source. The prior inspection of `%APPDATA%\WorkBuddy` did not find the actual WorkBuddy database under `%USERPROFILE%\.workbuddy`. WorkBuddy's database had 61 rows when inspected, including nine records with no deletion timestamp. No conversation field values were read.
 
-## Import an Android workspace
+## Sync Eta sessions on Android
+
+In the Eta-based Android client, open **Settings → Agents-PC Team → Session index** and select **Sync Eta session index** after pairing. The upload sends Eta session IDs and timestamps under the `eta` source. The same account's Windows and Android clients can read the resulting index. Eta titles and conversation content stay on Android. Repeating a sync reuses the saved batch after an interrupted upload, and a later sync marks previously published sessions that were deleted on the phone.
+
+## Import an Android workspace with the Qt client
 
 1. Export a workspace from DeepSeek Harness Mobile and save the ZIP locally on Android.
 2. In Android **会话**, choose **导入 DSH Mobile 会话索引…** and select the ZIP. Check the imported session IDs on the local cards.

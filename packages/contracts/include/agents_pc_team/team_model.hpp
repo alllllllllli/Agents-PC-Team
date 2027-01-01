@@ -63,6 +63,7 @@ enum class SessionSource {
     opencode,
     deepseek_harness,
     workbuddy,
+    eta,
 };
 
 struct SessionIndexRecord {

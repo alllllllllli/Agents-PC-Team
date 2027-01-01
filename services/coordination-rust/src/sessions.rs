@@ -59,7 +59,7 @@ impl Record {
         }
         if !matches!(
             self.source.as_str(),
-            "codex" | "opencode" | "deepseek-harness" | "workbuddy"
+            "codex" | "opencode" | "deepseek-harness" | "workbuddy" | "eta"
         ) {
             return Err(ApiError::invalid("Unsupported session index source"));
         }

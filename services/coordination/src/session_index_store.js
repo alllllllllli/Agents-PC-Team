@@ -4,7 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 
 import { TeamError } from './domain.js';
 
-const SESSION_SOURCES = new Set(['codex', 'opencode', 'deepseek-harness', 'workbuddy']);
+const SESSION_SOURCES = new Set(['codex', 'opencode', 'deepseek-harness', 'workbuddy', 'eta']);
 const RECORD_FIELDS = new Set([
   'id',
   'account_id',

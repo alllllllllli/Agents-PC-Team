@@ -456,6 +456,16 @@ private fun SettingsPageContent(
             }
         },
     ) {
+        item(key = "section_pc_team") {
+            SettingsGroupCard {
+                ArrowPreference(
+                    title = stringResource(R.string.team_title),
+                    summary = stringResource(R.string.team_settings_summary),
+                    onClick = { onNavigate(AppRoute.PcTeam) },
+                    holdDownState = selectedRoute.matchesSettingsEntry(AppRoute.PcTeam),
+                )
+            }
+        }
         item(key = "section_agent_title") {
             SmallTitle(stringResource(R.string.settings_llm_providers))
         }
@@ -882,6 +892,7 @@ internal fun AppRoute?.matchesSettingsEntry(entry: AppRoute): Boolean =
     this?.settingsMasterEntry() == entry
 
 private fun AppRoute.settingsMasterEntry(): AppRoute? = when (this) {
+    AppRoute.PcTeam -> AppRoute.PcTeam
     AppRoute.ModelProviders,
     is AppRoute.ModelProviderDetail,
     is AppRoute.ModelProviderNew,

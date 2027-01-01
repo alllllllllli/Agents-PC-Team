@@ -2,7 +2,7 @@
 
 Agents-PC Team is a multi-device agent team system. A customer-facing AI receives requests and relays them to a lead agent. The lead agent plans work, delegates it to fixed team members, coordinates temporary subagents, and verifies the results. A shared team view shows ownership, device, current task, and status.
 
-Agents-PC Team uses shared C++20 contracts and one HTML, CSS, and JavaScript interface for Windows and Android. Qt hosts the interface and handles coordination, device credentials, and local session discovery.
+The Qt client hosts the HTML interface and handles coordination, device credentials, and local session discovery. The Eta-based Android client uses Kotlin and Jetpack Compose, with the team workspace inside Eta's native settings and navigation.
 
 Use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
 
@@ -40,7 +40,8 @@ flowchart LR
 
 ```text
 apps/
-  client/              Shared HTML interface and Windows/Android C++/Qt host
+  client/              Qt client with an HTML interface
+  client-eta/          Eta-based Android client
 services/
   coordination/        Task dispatch, handoff, leases, and acceptance
   coordination-rust/   Standalone coordination preview
@@ -56,12 +57,13 @@ The client pairs devices, updates presence, and shows the live team roster and t
 
 ## License and acknowledgments
 
-Agents-PC Team is available under the [MIT License](LICENSE). Imported coordination code retains the [original MIT license and copyright notice](services/coordination/LICENSE).
+Agents-PC Team's original modules are available under the [MIT License](LICENSE). The [Eta-based Android client](apps/client-eta) uses [GPL-3.0](apps/client-eta/LICENSE). Imported coordination code retains the [original MIT license and copyright notice](services/coordination/LICENSE).
 
 - [dsh-team-mesh](https://github.com/alllllllllli/dsh-team-mesh) and the dsh-team contributors provided the original coordination code imported at `7bda7160`, including task dispatch, leases, handoff, and evidence review.
 - [dsh-Go](https://github.com/ccch1mneyyy/dsh-Go) and its [Sakura FRP fork branch](https://github.com/alllllllllli/dsh-Go/tree/codex/sakura-frp-relay) informed the client, device pairing, and relay design.
 - [dsh-html-panel](https://github.com/alllllllllli/dsh-html-panel), [dsh-hive-lite](https://github.com/alllllllllli/dsh-hive-lite), and [Living-Dream-DSH](https://github.com/alllllllllli/Living-Dream-DSH) informed the lead console, polling workers, and remote-access setup, respectively.
 - [Emil Kowalski's UI skills](https://github.com/emilkowalski/skills) informed the workspace appearance and interaction design.
+- [Eta](https://github.com/Mangi-11/Eta) by Mangi-11 and the Eta contributors provides the Android app, agent runtime, and native UI. This client is based on Eta v4.0.5 (`4142c5f`).
 - [Microsoft Research Freehand](https://github.com/microsoft/FreeHand) informed the minimal design of the built-in setup assistant.
 - The client uses [Qt](https://www.qt.io/) for its C++ host, [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/) on Windows, and [Android WebView](https://developer.android.com/reference/android/webkit/WebView) on Android. The Android client also uses [OpenSSL](https://openssl-library.org/) for HTTPS. The Windows ZIP carries the Qt and WebView2 notices under `licenses/`. The Android APK carries the Qt and OpenSSL notices under `assets/licenses/`.
 - The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.

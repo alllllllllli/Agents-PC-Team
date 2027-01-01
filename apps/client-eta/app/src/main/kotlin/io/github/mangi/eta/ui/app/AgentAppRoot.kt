@@ -75,6 +75,7 @@ import io.github.mangi.eta.ui.screens.onboarding.launchOnboardingLinuxInstall
 import io.github.mangi.eta.ui.screens.settings.AppearanceSettingsScreen
 import io.github.mangi.eta.ui.IncomingShareRequest
 import io.github.mangi.eta.ui.screens.settings.SettingsScreen
+import io.github.mangi.eta.ui.screens.team.PcTeamScreen
 import io.github.mangi.eta.ui.components.ChatImagePreviewHost
 import io.github.mangi.eta.ui.components.DialogActions
 import io.github.mangi.eta.ui.components.LocalChatImagePreviewer
@@ -715,6 +716,9 @@ fun AgentAppRoot(
                     }
                 },
             )
+        }
+        secondaryEntry<AppRoute.PcTeam>(swipeDismiss, showTopBarBackButton) {
+            PcTeamScreen(onBack = onPop)
         }
         secondaryEntry<AppRoute.WebToolsSettings>(swipeDismiss, showTopBarBackButton) {
             WebToolsSettingsScreen(onBack = onPop)
@@ -1829,6 +1833,7 @@ internal fun AppRoute.isSettingsDetailRoute(): Boolean = when (this) {
     -> false
 
     AppRoute.Tools,
+    AppRoute.PcTeam,
     AppRoute.WebToolsSettings,
     AppRoute.ImageGenSettings,
     AppRoute.ImageGenGallery,

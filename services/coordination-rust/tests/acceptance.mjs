@@ -212,7 +212,7 @@ async function checkSessionSync(desktop, phone) {
   const desktopHeaders = deviceHeaders(desktop);
   const phoneHeaders = deviceHeaders(phone);
   const windowsBatch = sessionBatch(desktop, 'codex', 'windows-session');
-  const androidBatch = sessionBatch(phone, 'deepseek-harness', 'android-session');
+  const androidBatch = sessionBatch(phone, 'eta', 'android-session');
   await request('/session-index/sync', {
     headers: phoneHeaders, body: windowsBatch, status: 401,
   });

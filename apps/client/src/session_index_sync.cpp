@@ -27,6 +27,7 @@ QString canonical_source(const QString& source) {
     if (source == "OpenCode" || source == "opencode") return "opencode";
     if (source == "DeepSeek Harness" || source == "deepseek-harness") return "deepseek-harness";
     if (source == "WorkBuddy" || source == "workbuddy") return "workbuddy";
+    if (source == "Eta" || source == "eta") return "eta";
     return {};
 }
 
