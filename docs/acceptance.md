@@ -65,6 +65,10 @@ The Tauri debug build from `52cfcc8` paired against a configured HTTPS hostname 
 
 The application refreshed the roster through the configured endpoint when the WideWired listener was stopped and switched back after the listener was restored. The request logs and route label matched during both transitions. This run used the debug client and an isolated network fixture.
 
+### Windows x64 preview package
+
+The unsigned Tauri NSIS installer was built from `b894434` (SHA-256 `416243262ea1595f1df9ed4d08fd91607ddf146661f2527741370318913e8b39`). The native HTTPS regression test verified read fallback after a gateway or malformed response, preservation of authorization errors, and a single attempt for writes. The install and uninstall checks for this particular installer are pending. Earlier Tauri installers were used for the Windows and S5 acceptance runs above.
+
 ### Android 12 ARM64 preview package
 
 The Eta APK from `214d633` (SHA-256 `230a102cc0e6ef9185da42a4840fd438d8b1be94d850df847969792487837d94`) has minimum API 31 and includes only ARM64 native libraries. It uses the existing Android debug signing certificate and contains no acceptance CA or test trust configuration. On the S5 running Android 12L, the APK installed over the previous preview, opened Eta and the Agents-PC Team settings, and read an existing Codex test index through its saved pairing.

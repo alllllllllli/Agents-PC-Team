@@ -2,9 +2,9 @@
 
 Agents-PC Team is a multi-device agent team system. A customer-facing AI receives requests and relays them to a lead agent. The lead agent plans work, delegates it to fixed team members, coordinates temporary subagents, and verifies the results. A shared team view shows ownership, device, current task, and status.
 
-The Windows Qt client hosts the HTML interface and handles coordination, device credentials, and local session discovery. The [Android client](apps/client-eta/docs/AGENTS_PC_TEAM.md) builds on Eta with Kotlin, Jetpack Compose, and Miuix. Open **Settings → Agents-PC Team** in Eta to access the team workspace.
+The [Windows Tauri preview](apps/client-tauri/README.md) provides customer chat, team status, and local session discovery. The [Qt client](#build-the-windows-qt-client) also provides lead and multi-task plan administration. The [Android client](apps/client-eta/docs/AGENTS_PC_TEAM.md) builds on Eta with Kotlin, Jetpack Compose, and Miuix. Open **Settings → Agents-PC Team** in Eta to access the team workspace.
 
-Use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
+Download the latest [preview packages](https://github.com/alllllllllli/Agents-PC-Team/releases) and use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
 
 ## Product flow
 
@@ -110,7 +110,7 @@ $cmake = 'F:\tools\cmake\4.5.2\bin\cmake.exe'
 
 ## Build the Eta Android client
 
-Follow the [Eta build and pairing guide](apps/client-eta/docs/AGENTS_PC_TEAM.md). The APK requires an ARM64 device running Android 14 or later.
+Follow the [Eta build and pairing guide](apps/client-eta/docs/AGENTS_PC_TEAM.md). The ARM64 Debug preview supports Android 12 and later. Release builds require Android 14 or later.
 
 The [Qt Android package guide](docs/android-release.md) covers the earlier Android build.
 
