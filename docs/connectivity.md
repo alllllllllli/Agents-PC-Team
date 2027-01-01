@@ -2,6 +2,17 @@
 
 Run coordination on a server or an always-on PC. Windows and Android connect to the same HTTPS origin. A Sakura FRP TCP tunnel can forward directly to the coordination service's HTTPS listener. Device pairing, account ownership and task authorization use the coordination service's credentials.
 
+## Use Sakura-managed HTTPS
+
+Use a dedicated SakuraFrp TCP tunnel and a Sakura `nyat.app` hostname for a public deployment that uses Sakura's certificate. Run the coordination service and the Sakura launcher on the same machine.
+
+1. Start coordination with `tools/start-coordination.ps1`. Keep `AGENTS_PC_TEAM_HOST` set to `127.0.0.1`, set `AGENTS_PC_TEAM_PORT` to `13090`, and leave the two `AGENTS_PC_TEAM_TLS_*` settings unset for this deployment. The launcher generates an owner key for the current run.
+2. Create a dedicated `agents-pc-team` TCP tunnel for `127.0.0.1:13090` in the Sakura dashboard. Set **自动 HTTPS** to **自动** before starting the tunnel. The Sakura launcher terminates HTTPS and sends the request to the coordination service on loopback.
+3. In **子域绑定**, apply for a `nyat.app` subdomain and bind a hostname to the new tunnel. Start or restart the tunnel and wait for the launcher log to confirm it loaded the certificate for that hostname. Sakura documents this in its [domain binding guide](https://doc.natfrp.com/bestpractice/domain-bind.html).
+4. Run the [HTTPS endpoint probe](#check-a-coordination-endpoint) against the HTTPS address printed by the launcher, including the public port. Use that same address in Windows Tauri and Android Eta, then follow the [public acceptance checks](acceptance.md#verify-the-public-https-deployment) from a separate network.
+
+For automatic LAN routing as well, provide a LAN-side HTTPS listener trusted for the same hostname and set `AGENTS_PC_TEAM_LAN_PORT` to its port, or use the service-managed TLS setup below for both routes.
+
 ## Start the HTTPS listener
 
 Provide a PEM certificate chain and its PEM private key. The leaf certificate must cover the public hostname used by both clients. Enter the owner token at a masked prompt in PowerShell 7.
@@ -56,7 +67,7 @@ Remove-Item Env:AGENTS_PC_TEAM_SAKURA_API_TOKEN
 
 The adapter follows the Sakura v4 client in the dsh-Go fork, branch `codex/sakura-frp-relay`, commit `9d4a3379fa1aac9875b070ac6a5143d9f081dc87`. Local tests cover the API request shapes and coordination probe. Live verification requires a Sakura tunnel pointing to an Agents-PC Team deployment.
 
-Run `account` and `tunnels` before creating the project tunnel to check the account's tunnel quota and identify a free slot. On the development machine, the authenticated Sakura API listed two existing tunnels against a quota of two, with no Agents-PC Team tunnel. Public acceptance can proceed once there is a slot for the project or an existing tunnel has been designated for it. Record the final HTTPS origin and verify it from both clients using the [acceptance guide](acceptance.md).
+Run `account` and `tunnels` before creating the project tunnel to check the account's tunnel quota and identify a free slot. Record the final HTTPS origin and verify it from both clients using the [acceptance guide](acceptance.md).
 
 ## Revoke a paired device
 
