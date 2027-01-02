@@ -497,6 +497,9 @@ try {
     headers: phoneHeaders, body: { ...intake, collaboration_mode: 'invalid' }, status: 400,
   });
   assert.equal(invalidMode.error.code, 'INVALID_FIELD');
+  await request('/customer/requests', {
+    headers: phoneHeaders, body: { ...intake, collaboration_mode: { swarm: null } }, status: 400,
+  });
   const submittedRequest = await request('/customer/requests', { headers: phoneHeaders, body: intake });
   const { created_at: createdAt } = submittedRequest.request;
   assert.ok(Number.isSafeInteger(createdAt) && createdAt > 0);
@@ -526,6 +529,9 @@ try {
     brief: intake.message,
     acceptance: 'Evidence contains 42.',
   };
+  await request('/team/requests/assign', {
+    body: { ...assignment, runtime: { codex: null } }, status: 400,
+  });
   const assigned = await dispatchThenDropResponse(assignment);
   const taskId = assigned.assignment.task_id;
   assert.equal(assigned.assignment.device_id, worker.device_id);
@@ -569,6 +575,9 @@ try {
   await request('/worker/tasks/submit', {
     headers: workerHeaders, body: { ...submission, attempt: 'different-attempt' }, status: 409,
   });
+  await request('/worker/tasks/submit', {
+    headers: workerHeaders, body: { ...submission, outcome: { pass: null } }, status: 400,
+  });
   const submitted = await request('/worker/tasks/submit', { headers: workerHeaders, body: submission });
   assert.equal(submitted.assignment.state, 'review');
   assert.ok(submitted.assignment.evidence_id);
@@ -582,6 +591,9 @@ try {
   const replayedEvidence = await request('/worker/tasks/submit', { headers: workerHeaders, body: submission });
   assert.equal(replayedEvidence.assignment.evidence_id, submitted.assignment.evidence_id);
 
+  await request('/team/tasks/review', { body: {
+    task_id: taskId, decision: { accept: null }, evidence_id: submitted.assignment.evidence_id,
+  }, status: 400 });
   const reviewed = await request('/team/tasks/review', { body: {
     task_id: taskId,
     decision: 'accept',

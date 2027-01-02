@@ -14,7 +14,7 @@ use rusqlite::{
     Connection, OptionalExtension, Params, Row, TransactionBehavior, params,
     types::{Type, ValueRef},
 };
-use serde::Deserialize;
+use serde::{Deserialize, de::value::StrDeserializer};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -546,11 +546,18 @@ fn assign(
     assignment_view(db, assignment_row(db, task_id)?)
 }
 
+fn parse_wire_enum<'a, T: Deserialize<'a>>(value: &'a Value, message: &str) -> Result<T> {
+    value
+        .as_str()
+        .and_then(|name| T::deserialize(StrDeserializer::<serde::de::value::Error>::new(name)).ok())
+        .ok_or_else(|| invalid(message))
+}
+
 fn parse_runtime(value: &Value, default: Runtime) -> Result<Runtime> {
     if value.is_null() {
         return Ok(default);
     }
-    Runtime::deserialize(value).map_err(|_| invalid("runtime must be codex, opencode, or manual"))
+    parse_wire_enum(value, "runtime must be codex, opencode, or manual")
 }
 
 fn require_device_assignment(
@@ -789,7 +796,10 @@ fn submit(
     }
     let content = text(&body["evidence"], "evidence", MAX_EVIDENCE_BYTES)?;
     let invalid_evidence = || invalid("Evidence is too large or the outcome is unsupported");
-    let outcome = EvidenceOutcome::deserialize(&body["outcome"]).map_err(|_| invalid_evidence())?;
+    let outcome: EvidenceOutcome = parse_wire_enum(
+        &body["outcome"],
+        "Evidence is too large or the outcome is unsupported",
+    )?;
     if content.len() > MAX_EVIDENCE_BYTES {
         return Err(invalid_evidence());
     }
@@ -899,8 +909,8 @@ fn details(db: &Connection, task_id: &str) -> Result<AssignmentDetail> {
 
 fn review(db: &Connection, task_id: &str, body: &Value, reviewer: &str) -> Result<Value> {
     let assignment = assignment_row(db, task_id)?;
-    let decision = ReviewDecision::deserialize(&body["decision"])
-        .map_err(|_| invalid("decision must be accept or return"))?;
+    let decision: ReviewDecision =
+        parse_wire_enum(&body["decision"], "decision must be accept or return")?;
     let evidence_id = body["evidence_id"].as_i64();
     let evidence_matches = evidence_id.is_some() && evidence_id == assignment.evidence_id;
     if evidence_matches

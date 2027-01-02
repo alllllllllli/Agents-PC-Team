@@ -3,8 +3,8 @@ use serde::Deserialize;
 
 use super::{
     Connection, HashMap, OptionalExtension, Result, StatusCode, Value, assign, cancel_task,
-    conflict, error, id, invalid, json, lead, now, params, parse_runtime, query_id, row_object,
-    rows, text,
+    conflict, error, id, invalid, json, lead, now, params, parse_runtime, parse_wire_enum,
+    query_id, row_object, rows, text,
 };
 
 const PAGE_SIZE: usize = 30;
@@ -159,8 +159,7 @@ pub(super) fn submit(db: &Connection, account: &str, body: &Value) -> Result<Val
     let message = text(&body["message"], "message", 4000)?;
     let mode = match body.get("collaboration_mode") {
         None => CollaborationMode::default(),
-        Some(mode) => CollaborationMode::deserialize(mode)
-            .map_err(|_| invalid("collaboration_mode must be captain or swarm"))?,
+        Some(mode) => parse_wire_enum(mode, "collaboration_mode must be captain or swarm")?,
     };
     let mode = json!(mode);
     db.execute(
