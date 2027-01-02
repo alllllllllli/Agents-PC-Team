@@ -59,14 +59,14 @@ internal class TeamApi(context: Context) {
     suspend fun heartbeat(connection: TeamConnection) =
         request(connection, "/devices/heartbeat", JSONObject(), retryOnOrigin = true)
 
-    suspend fun roster(connection: TeamConnection): WireRoster {
-        val response = request(connection, "/team/roster")
-        return try {
-            rosterJson.decodeFromString<WireRoster>(response.toString())
-        } catch (_: SerializationException) {
-            throw TeamApiError(200, "INVALID_RESPONSE")
+    suspend fun roster(connection: TeamConnection): WireRoster =
+        request(connection, "/team/roster") { response ->
+            try {
+                rosterJson.decodeFromString<WireRoster>(response.toString())
+            } catch (_: SerializationException) {
+                throw TeamApiError(200, "INVALID_RESPONSE")
+            }
         }
-    }
 
     suspend fun tasks(connection: TeamConnection) =
         request(connection, "/worker/tasks").objects("assignments")
@@ -102,7 +102,16 @@ internal class TeamApi(context: Context) {
         body: JSONObject? = null,
         query: Map<String, String> = emptyMap(),
         retryOnOrigin: Boolean = body == null,
-    ): JSONObject {
+    ): JSONObject = request(connection, path, body, query, retryOnOrigin) { it }
+
+    private suspend fun <T> request(
+        connection: TeamConnection,
+        path: String,
+        body: JSONObject? = null,
+        query: Map<String, String> = emptyMap(),
+        retryOnOrigin: Boolean = body == null,
+        decode: (JSONObject) -> T,
+    ): T {
         val url = parseAddress(connection.address)
         val direct = lan.clientFor(
             connection,
@@ -112,7 +121,7 @@ internal class TeamApi(context: Context) {
         )
         if (direct != null) {
             try {
-                return send(url, path, connection.token, body, query, routeClient = direct)
+                return decode(send(url, path, connection.token, body, query, routeClient = direct))
             } catch (failure: IOException) {
                 if (failure is TeamApiError && failure.status < 500 && failure.reason != "INVALID_RESPONSE") {
                     throw failure
@@ -121,7 +130,7 @@ internal class TeamApi(context: Context) {
                 if (!retryOnOrigin) throw failure
             }
         }
-        return send(url, path, connection.token, body, query)
+        return decode(send(url, path, connection.token, body, query))
     }
 
     private suspend fun send(
