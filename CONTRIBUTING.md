@@ -18,7 +18,7 @@ Edit the Serde types under `packages/contracts-rs/src/` and check compatibility 
 ```sh
 cargo run --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema --example export_schema
 npm --prefix apps/client-tauri run contracts:generate
-node tools/generate-roster-bindings.mjs
+node tools/generate-coordination-bindings.mjs
 ```
 
 Commit the generated JSON Schema, TypeScript types, Qt validators, and Eta Kotlin models with the Rust change. Check all three generation steps and run the wire compatibility tests before publishing.
@@ -27,5 +27,5 @@ Commit the generated JSON Schema, TypeScript types, Qt validators, and Eta Kotli
 cargo test --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema
 cargo run --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema --example export_schema -- --check
 npm --prefix apps/client-tauri run contracts:check
-node tools/generate-roster-bindings.mjs --check
+node tools/generate-coordination-bindings.mjs --check
 ```

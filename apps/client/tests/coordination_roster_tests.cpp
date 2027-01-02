@@ -1,4 +1,4 @@
-#include "coordination_roster.generated.hpp"
+#include "coordination_contracts.generated.hpp"
 
 #include <QJsonDocument>
 
@@ -41,6 +41,34 @@ int main() {
     invalid.insert("devices", devices);
     if (coordination_wire::matchesRoster(invalid)) {
         std::cerr << "The roster should reject a fractional timestamp.\n";
+        return 1;
+    }
+
+    auto detail = QJsonDocument::fromJson(R"json({
+        "ok": true,
+        "assignment": {"task_id": "task", "agent_id": "worker", "device_id": "pc",
+            "runtime": "codex", "state": "review", "evidence_id": 5,
+            "task": {"task_id": "task", "title": "Check", "brief": "Run the check", "acceptance": "Report",
+                "lifecycle": "working", "created_by": "lead", "created_at": 1000, "updated_at": 2000,
+                "version": 1, "revision": 1, "ready": true, "lease_until": null, "blockedBy": ["prior"]}},
+        "evidence": {"task_id": "task", "evidence_id": 5, "actor": "worker", "executed": 1,
+            "admissible": 1, "outcome": "pass", "reasons": "[]", "note": "", "created_at": 2000,
+            "verification_method": "manual-review", "content": null}
+    })json").object();
+    if (!coordination_wire::matchesAssignmentDetail(detail)) {
+        std::cerr << "The task detail should accept integer evidence flags and nullable lease fields.\n";
+        return 1;
+    }
+    auto evidence = detail.value("evidence").toObject();
+    evidence.insert("executed", true);
+    detail.insert("evidence", evidence);
+    if (coordination_wire::matchesAssignmentDetail(detail)) {
+        std::cerr << "The task detail should reject boolean evidence flags.\n";
+        return 1;
+    }
+    detail.insert("evidence", QJsonValue(QJsonValue::Null));
+    if (!coordination_wire::matchesAssignmentDetail(detail)) {
+        std::cerr << "The task detail should accept a task without evidence.\n";
         return 1;
     }
     return 0;

@@ -7,7 +7,7 @@ use std::collections::{HashMap, HashSet};
 use agents_pc_team_contracts::{
     AgentRole, AgentStatus, Assignment, AssignmentDetail, AssignmentState, DevicePresence,
     Evidence, EvidenceDetail, EvidenceOutcome, Lease, ReviewDecision, Roster, RosterAgent, Runtime,
-    Task, TaskLifecycle,
+    Task, TaskLifecycle, WorkerAssignments,
 };
 use axum::http::StatusCode;
 use rusqlite::{
@@ -667,7 +667,9 @@ fn list_worker(
             available.push(assignment);
         }
     }
-    Ok(json!({"assignments": available}))
+    Ok(json!(WorkerAssignments {
+        assignments: available,
+    }))
 }
 
 fn claim(

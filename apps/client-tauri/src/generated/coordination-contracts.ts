@@ -64,6 +64,7 @@ export interface CoordinationContracts {
   plan_task: PlanTask;
   review_decision: ReviewDecision;
   roster: Roster;
+  worker_assignments: WorkerAssignments;
 }
 /**
  * This interface was referenced by `CoordinationContracts`'s JSON-Schema
@@ -230,4 +231,11 @@ export interface RosterDevice {
   name: string;
   platform: string;
   presence: DevicePresence;
+}
+/**
+ * This interface was referenced by `CoordinationContracts`'s JSON-Schema
+ * via the `definition` "WorkerAssignments".
+ */
+export interface WorkerAssignments {
+  assignments: Assignment[];
 }

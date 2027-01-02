@@ -49,4 +49,29 @@ class WireRosterTest {
             json.decodeFromString<WireRoster>("""{"ok":true,"agents":[],"devices":[]}""")
         }
     }
+
+    @Test
+    fun readsAssignedTasksWithOmittedDefaultsAndNullableLease() {
+        val response = """
+            {"ok":true,"assignments":[{"task_id":"task","agent_id":"worker","device_id":"pc",
+                "runtime":"codex","state":"assigned","evidence_id":null,
+                "task":{"task_id":"task","title":"Check","brief":"Run the check","acceptance":"Report",
+                    "lifecycle":"open","created_by":"lead","created_at":1000,"updated_at":2000,
+                    "version":1,"revision":1,"ready":true,"lease_owner":null,"lease_until":100000,
+                    "lease_start_sec":1,"blockedBy":["prior"]}}]}
+        """.trimIndent()
+        val task = json.decodeFromString<WireWorkerAssignments>(response).assignments.single()
+
+        assertEquals(WireAssignmentState.ASSIGNED, task.state)
+        assertEquals(WireCollaborationMode.CAPTAIN, task.collaborationMode)
+        assertNull(task.evidenceId)
+        assertNull(task.task.leaseOwner)
+        assertEquals(100_000L, task.task.leaseUntil)
+        assertEquals(1L, task.task.leaseStartSec)
+        assertEquals(listOf("prior"), task.task.blockedBy)
+        assertEquals(emptyList<String>(), task.task.writeScopes)
+        assertThrows(SerializationException::class.java) {
+            json.decodeFromString<WireWorkerAssignments>(response.replace("\"runtime\":\"codex\"", "\"runtime\":{}"))
+        }
+    }
 }

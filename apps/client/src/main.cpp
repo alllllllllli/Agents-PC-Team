@@ -1,5 +1,5 @@
 #include "coordination_network.hpp"
-#include "coordination_roster.generated.hpp"
+#include "coordination_contracts.generated.hpp"
 #include "customer_page.hpp"
 #include "device_credentials.hpp"
 #include "local_sessions.hpp"
@@ -1629,7 +1629,8 @@ private:
                 return row;
             };
             const auto assignment = result.body.value("assignment").toObject();
-            if (!result.error.isEmpty() || assignment.value("task_id").toString() != task_id) {
+            if (!result.error.isEmpty() || !coordination_wire::matchesAssignmentDetail(result.body)
+                || assignment.value("task_id").toString() != task_id) {
                 add_line("设备派发信息读取失败。" + result.error);
                 return;
             }

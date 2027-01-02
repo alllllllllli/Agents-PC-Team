@@ -60,16 +60,17 @@ internal class TeamApi(context: Context) {
         request(connection, "/devices/heartbeat", JSONObject(), retryOnOrigin = true)
 
     suspend fun roster(connection: TeamConnection): WireRoster =
-        request(connection, "/team/roster") { response ->
-            try {
-                rosterJson.decodeFromString<WireRoster>(response.toString())
-            } catch (_: SerializationException) {
-                throw TeamApiError(200, "INVALID_RESPONSE")
-            }
-        }
+        request(connection, "/team/roster") { decodeWireResponse<WireRoster>(it) }
 
-    suspend fun tasks(connection: TeamConnection) =
-        request(connection, "/worker/tasks").objects("assignments")
+    suspend fun tasks(connection: TeamConnection): List<WireAssignment> =
+        request(connection, "/worker/tasks") { decodeWireResponse<WireWorkerAssignments>(it).assignments }
+
+    private inline fun <reified T> decodeWireResponse(response: JSONObject): T =
+        try {
+            wireJson.decodeFromString<T>(response.toString())
+        } catch (_: SerializationException) {
+            throw TeamApiError(200, "INVALID_RESPONSE")
+        }
 
     suspend fun customerRequests(connection: TeamConnection, cursor: String? = null) =
         request(connection, "/customer/requests", query = cursor?.let { mapOf("cursor" to it) }.orEmpty())
@@ -200,7 +201,7 @@ internal class TeamApi(context: Context) {
     private companion object {
         const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024
         val jsonType = "application/json; charset=utf-8".toMediaType()
-        val rosterJson = Json { ignoreUnknownKeys = true }
+        val wireJson = Json { ignoreUnknownKeys = true }
         val tokenFormat = Regex("[A-Za-z0-9_-]{16,256}")
         val errorFormat = Regex("[A-Z][A-Z0-9_]{0,63}")
         val debugHosts = setOf("127.0.0.1", "::1", "10.0.2.2")

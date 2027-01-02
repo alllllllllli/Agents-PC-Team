@@ -9,7 +9,8 @@
     "lease",
     "plan_task",
     "review_decision",
-    "roster"
+    "roster",
+    "worker_assignments"
   ],
   "properties": {
     "assignment_detail": {
@@ -32,6 +33,9 @@
     },
     "roster": {
       "$ref": "#/definitions/Roster"
+    },
+    "worker_assignments": {
+      "$ref": "#/definitions/WorkerAssignments"
     }
   },
   "definitions": {
@@ -748,6 +752,20 @@
         "manual-review",
         "test-run"
       ]
+    },
+    "WorkerAssignments": {
+      "type": "object",
+      "required": [
+        "assignments"
+      ],
+      "properties": {
+        "assignments": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Assignment"
+          }
+        }
+      }
     }
   }
 }

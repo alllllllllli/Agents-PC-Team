@@ -200,6 +200,12 @@ pub struct AssignmentDetail {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+pub struct WorkerAssignments {
+    pub assignments: Vec<Assignment>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 pub struct PlanTask {
     pub id: String,
     pub agent_id: String,

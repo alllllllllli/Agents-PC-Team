@@ -27,6 +27,7 @@ import io.github.mangi.eta.team.TeamLocalState
 import io.github.mangi.eta.team.TeamPendingRequest
 import io.github.mangi.eta.team.TeamSessionSync
 import io.github.mangi.eta.team.TeamStore
+import io.github.mangi.eta.team.WireAssignment
 import io.github.mangi.eta.team.WireRoster
 import io.github.mangi.eta.team.objects
 import io.github.mangi.eta.team.text
@@ -295,10 +296,9 @@ internal fun PcTeamScreen(onBack: () -> Unit) {
                 if (state.roster != null && agents.isEmpty() && devices.isEmpty()) teamEmpty(R.string.team_empty)
             }
             TeamPage.Tasks -> {
-                teamRows(
-                    "task", state.tasks, "task_id", "title",
-                    title = { it.optJSONObject("task")?.text("title") },
-                ) { it.text("state") }
+                items(state.tasks, key = { "task-${it.taskId}" }) { assignment ->
+                    TeamCard { TeamInfo(assignment.task.title, assignment.state.wireValue) }
+                }
                 if (state.loaded == TeamPage.Tasks && state.tasks.isEmpty()) teamEmpty(R.string.team_no_tasks)
             }
             TeamPage.Sessions -> {
@@ -350,7 +350,7 @@ private class TeamScreenState {
     var requests by mutableStateOf<List<JSONObject>>(emptyList())
     var selectedRequest by mutableStateOf<String?>(null)
     var requestCursor by mutableStateOf<String?>(null)
-    var tasks by mutableStateOf<List<JSONObject>>(emptyList())
+    var tasks by mutableStateOf<List<WireAssignment>>(emptyList())
     var sessions by mutableStateOf<Map<String, JSONObject>>(emptyMap())
     var syncedSessions by mutableStateOf<Int?>(null)
     var moreSessions by mutableStateOf(false)

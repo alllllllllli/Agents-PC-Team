@@ -1,7 +1,7 @@
 use std::{env, error::Error, fs, path::Path};
 
 use agents_pc_team_contracts::{
-    AssignmentDetail, Event, InboxEvent, Lease, PlanTask, ReviewDecision, Roster,
+    AssignmentDetail, Event, InboxEvent, Lease, PlanTask, ReviewDecision, Roster, WorkerAssignments,
 };
 use schemars::{JsonSchema, schema_for};
 
@@ -15,6 +15,7 @@ struct CoordinationContracts {
     plan_task: PlanTask,
     review_decision: ReviewDecision,
     roster: Roster,
+    worker_assignments: WorkerAssignments,
 }
 
 fn main() -> Result<(), Box<dyn Error>> {
