@@ -1,3 +1,4 @@
+use agents_pc_team_contracts::{AgentRole, Roster};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tauri::State;
@@ -34,36 +35,16 @@ pub(crate) enum TeamResult {
     },
 }
 
-#[derive(Deserialize)]
-struct TeamRoster {
-    agents: Vec<RosterAgent>,
-    devices: Vec<RosterDevice>,
-}
-
-#[derive(Deserialize)]
-struct RosterAgent {
-    agent_id: String,
-    role: String,
-    name: String,
-    parent_agent_id: Option<String>,
-    device_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-struct RosterDevice {
-    device_id: String,
-}
-
 struct NewAgent {
     agent_id: String,
     name: String,
-    role: &'static str,
+    role: AgentRole,
     parent_agent_id: Option<String>,
     device_id: Option<String>,
 }
 
 impl NewAgent {
-    fn registration(&self, roster: &TeamRoster) -> Reply<Value> {
+    fn registration(&self, roster: &Roster) -> Reply<Value> {
         let name = self.name.trim();
         if Uuid::parse_str(&self.agent_id).is_err()
             || name.is_empty()
@@ -99,7 +80,7 @@ impl NewAgent {
             && !roster
                 .agents
                 .iter()
-                .any(|agent| agent.agent_id == parent_id && agent.role == "lead")
+                .any(|agent| agent.agent_id == parent_id && agent.role == AgentRole::Lead)
         {
             return Err("团队队长已变更，请刷新团队后重试。".to_owned());
         }
@@ -179,7 +160,7 @@ pub(crate) async fn owner_team(
         } => NewAgent {
             agent_id,
             name,
-            role: "lead",
+            role: AgentRole::Lead,
             parent_agent_id: None,
             device_id,
         },
@@ -191,7 +172,7 @@ pub(crate) async fn owner_team(
         } => NewAgent {
             agent_id,
             name,
-            role: "member",
+            role: AgentRole::Member,
             parent_agent_id: Some(parent_agent_id),
             device_id: Some(device_id),
         },
@@ -205,7 +186,7 @@ pub(crate) async fn owner_team(
             None,
         )
         .await?;
-    let roster: TeamRoster = serde_json::from_value(roster).map_err(|_| "无法读取团队列表。")?;
+    let roster: Roster = serde_json::from_value(roster).map_err(|_| "无法读取团队列表。")?;
     let body = agent.registration(&roster)?;
     let response = state
         .request_paired(&session, "/team/agents/upsert", authorization, Some(body))

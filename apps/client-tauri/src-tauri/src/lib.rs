@@ -4,6 +4,7 @@ use std::{
     time::Duration,
 };
 
+use agents_pc_team_contracts::{CollaborationMode, Roster};
 use reqwest::{Client, Url, header::HeaderValue, redirect::Policy};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -96,13 +97,6 @@ impl From<&Connection> for PairedDevice {
             device: connection.device.clone(),
         }
     }
-}
-
-#[derive(Deserialize, Serialize)]
-#[serde(rename_all = "lowercase")]
-enum Mode {
-    Captain,
-    Swarm,
 }
 
 fn coordination_origin(input: &str) -> Reply<Url> {
@@ -414,7 +408,9 @@ fn disconnect(state: State<'_, Coordination>) -> Reply<()> {
 
 #[tauri::command]
 async fn team_roster(state: State<'_, Coordination>) -> Reply<Value> {
-    state.paired_request("/team/roster", None).await
+    let response = state.paired_request("/team/roster", None).await?;
+    Roster::deserialize(&response).map_err(|_| "无法读取团队列表。")?;
+    Ok(response)
 }
 
 #[tauri::command]
@@ -471,7 +467,7 @@ async fn sync_local_sessions(
 async fn send_request(
     state: State<'_, Coordination>,
     message: String,
-    mode: Mode,
+    mode: CollaborationMode,
     client_request_id: String,
 ) -> Reply<Value> {
     let body = json!({"message": message.trim(), "collaboration_mode": mode, "request_id": client_request_id});

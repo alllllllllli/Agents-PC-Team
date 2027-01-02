@@ -1,3 +1,4 @@
+use agents_pc_team_contracts::{AssignmentDetail, PlanTask, ReviewDecision, Runtime};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tauri::State;
@@ -24,7 +25,7 @@ pub(crate) enum OwnerAction {
         request_id: String,
         expected_clarification_id: Option<String>,
         agent_id: String,
-        runtime: String,
+        runtime: Runtime,
         title: String,
         brief: String,
         acceptance: String,
@@ -52,25 +53,6 @@ pub(crate) enum OwnerAction {
     },
 }
 
-#[derive(Deserialize, serde::Serialize)]
-pub(crate) struct PlanTask {
-    id: String,
-    agent_id: String,
-    expected_device_id: String,
-    runtime: String,
-    title: String,
-    brief: String,
-    acceptance: String,
-    depends_on: Vec<String>,
-}
-
-#[derive(Deserialize, serde::Serialize)]
-#[serde(rename_all = "lowercase")]
-pub(crate) enum ReviewDecision {
-    Accept,
-    Return,
-}
-
 fn query_path(path: &str, field: &str, value: &str) -> String {
     let mut url = reqwest::Url::parse("http://localhost").expect("static URL");
     url.query_pairs_mut().append_pair(field, value);
@@ -93,6 +75,7 @@ pub(crate) async fn owner_customer(
         return Err("请输入当前服务的拥有者密钥。".to_owned());
     }
 
+    let check_task_detail = matches!(operation, OwnerAction::Task { .. });
     let (path, body) = match operation {
         OwnerAction::List { cursor } => (
             match cursor {
@@ -183,7 +166,11 @@ pub(crate) async fn owner_customer(
         ),
     };
 
-    state
+    let response = state
         .request_paired(&session, &path, Authorization::Owner(owner_key), body)
-        .await
+        .await?;
+    if check_task_detail {
+        AssignmentDetail::deserialize(&response).map_err(|_| "无法读取任务和验收证据。")?;
+    }
+    Ok(response)
 }
