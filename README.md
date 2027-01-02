@@ -30,6 +30,7 @@ flowchart LR
 ## Read the design
 
 - [Architecture](docs/architecture.md) describes components, boundaries, and the end-to-end flow.
+- [中文架构与版本说明](docs/architecture.zh-CN.md) covers the current architecture, shared Rust contracts, and preview releases.
 - [Identity and task contract](docs/identity-and-task-contract.md) describes team identity, task lifecycle, and where to change the shared wire models.
 - [Source inventory](docs/source-inventory.md) maps the current upstream projects to candidate modules.
 - [OpenViking task references](docs/shared-memory.md) describes task-level grants and delegation.
