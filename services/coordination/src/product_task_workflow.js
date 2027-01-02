@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { assertNonEmptyString, OUTCOMES, taskReady, TeamError, TERMINAL } from './domain.js';
 import { normalizeMemoryRefs } from './openviking_memory.js';
 import { blobRef } from './refs.js';
-import { ReviewDecision, Runtime } from './wire_enums.generated.js';
+import { isAssignmentDetail, isRoster, isWorkerAssignments, ReviewDecision, Runtime } from './coordination_contracts.generated.js';
 
 const leaseMs = 90_000;
 const MAX_EVIDENCE_BYTES = 80_000;
@@ -643,13 +643,32 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     return agents;
   }
 
+  function teamRosterResponse(identity, { includeSubagents = false } = {}) {
+    const roster = teamRoster(identity);
+    if (includeSubagents) roster.agents = [...roster.agents, ...subagentsForRoster(roster)];
+    if (!isRoster(roster)) throw new Error('Team roster response does not match the coordination contract');
+    return roster;
+  }
+
+  function taskDetailResponse(taskId) {
+    const response = details(taskId);
+    if (!isAssignmentDetail(response)) throw new Error('Task detail response does not match the coordination contract');
+    return response;
+  }
+
+  function workerAssignmentsResponse(identity) {
+    const response = { assignments: availableAssignments(identity) };
+    if (!isWorkerAssignments(response)) throw new Error('Worker assignments response does not match the coordination contract');
+    return response;
+  }
+
   const routes = {
-    'GET /team/agents': { auth: 'owner', handle: () => teamRoster({ accountId: directory.accountId }) },
+    'GET /team/agents': { auth: 'owner', handle: () => teamRosterResponse({ accountId: directory.accountId }) },
     'POST /team/tasks/assign': { auth: 'owner', handle: ({ body }) => assign(body) },
     'POST /team/tasks/reassign': { auth: 'owner', handle: ({ body }) => reassign(body) },
-    'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => details(params.task_id) },
+    'GET /team/tasks/detail': { auth: 'owner', handle: ({ params }) => taskDetailResponse(params.task_id) },
     'POST /team/tasks/review': { auth: 'owner', handle: ({ body }) => review(body) },
-    'GET /worker/tasks': { auth: 'device', handle: ({ identity }) => ({ assignments: availableAssignments(identity) }) },
+    'GET /worker/tasks': { auth: 'device', handle: ({ identity }) => workerAssignmentsResponse(identity) },
     'POST /worker/tasks/claim': { auth: 'device', handle: ({ identity, body }) => claim(identity, body) },
     'POST /worker/tasks/heartbeat': { auth: 'device', handle: ({ identity, body }) => renew(identity, body) },
     'POST /worker/tasks/memory': { auth: 'device', handle: ({ identity, body }) => readTaskMemory(identity, body) },
@@ -661,7 +680,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
     'POST /worker/subagents/review': { auth: 'device', handle: ({ identity, body }) => reviewSubagent(identity, body) },
     'POST /worker/subagents/cancel': { auth: 'device', handle: ({ identity, body }) => cancelSubagent(identity, body) },
   };
-  return { assign, routes, teamRoster, subagentsForRoster,
+  return { assign, routes, teamRosterResponse,
     connectCustomerIntake: (intake) => { customerIntake = intake; },
     closeTaskChildren: (taskId, reason) => closeChildren(readAssignment(taskId), reason) };
 }

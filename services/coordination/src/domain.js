@@ -17,7 +17,7 @@
  * 而且所有判定函数都接受显式传入的 identity，测试不需要真的读系统。
  */
 import os from 'node:os';
-import { EvidenceOutcome, TaskLifecycle, VerificationMethod } from './wire_enums.generated.js';
+import { EvidenceOutcome, TaskLifecycle, VerificationMethod } from './coordination_contracts.generated.js';
 
 export const LIFECYCLES = TaskLifecycle;
 export const OUTCOMES = EvidenceOutcome;

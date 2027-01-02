@@ -4,7 +4,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import { TeamError } from './domain.js';
-import { AgentRole } from './wire_enums.generated.js';
+import { AgentRole } from './coordination_contracts.generated.js';
 
 const PAIR_CODE_BYTES = 16;
 const DEVICE_TOKEN_BYTES = 32;

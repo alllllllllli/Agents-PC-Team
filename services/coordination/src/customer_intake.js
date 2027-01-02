@@ -1,6 +1,6 @@
 import { assertNonEmptyString, TeamError, TERMINAL } from './domain.js';
 import { normalizeMemoryRefs } from './openviking_memory.js';
-import { CollaborationMode } from './wire_enums.generated.js';
+import { CollaborationMode } from './coordination_contracts.generated.js';
 
 const PAGE_SIZE = 30;
 const MAX_CLARIFICATIONS = 8;

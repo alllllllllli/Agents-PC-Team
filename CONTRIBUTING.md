@@ -21,7 +21,7 @@ npm --prefix apps/client-tauri run contracts:generate
 node tools/generate-coordination-bindings.mjs
 ```
 
-Commit the generated JSON Schema, TypeScript types, Qt validators, Eta Kotlin models, and JavaScript service enums with the Rust change. Check all three generation steps and run the wire compatibility tests before publishing. If an enum changes, update any service state transitions and SQLite constraints that use it in the same change.
+Commit the generated JSON Schema, TypeScript types, Qt validators, Eta Kotlin models, and JavaScript service bindings with the Rust change. Check all three generation steps and run the wire compatibility tests before publishing. If an enum changes, update any service state transitions and SQLite constraints that use it in the same change.
 
 ```sh
 cargo test --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema

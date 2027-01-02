@@ -151,9 +151,53 @@ function cppModel(name, model) {
   ];
 }
 
+function javascriptCondition(value, type, field) {
+  if (field.$ref) return `is${resolve(field.$ref)}(${value})`;
+  switch (type) {
+    case "array": return `Array.isArray(${value}) && ${value}.every((item) => ${javascriptCondition("item", field.items.type, field.items)})`;
+    case "boolean": return `typeof ${value} === 'boolean'`;
+    case "integer": {
+      if (field.format === "uint8") return `Number.isInteger(${value}) && ${value} >= 0 && ${value} <= 255`;
+      if (field.minimum === 0) return `Number.isInteger(${value}) && ${value} >= 0`;
+      return `Number.isInteger(${value})`;
+    }
+    case "string": return `typeof ${value} === 'string'`;
+    default: throw new Error(`Unsupported JavaScript coordination field type: ${type}`);
+  }
+}
+
+function javascriptModel(name, model) {
+  if (model.enum) {
+    const values = serviceEnums.includes(name) ? name : JSON.stringify(model.enum);
+    return [`function is${name}(value) {`, `  return ${values}.includes(value);`, "}"];
+  }
+  const signature = `${javascriptRoots.includes(name) ? "export " : ""}function is${name}(value) {`;
+  const members = fields(model).map(({ key, field, type, nullable, required }) => {
+    const name = camelCase(key);
+    const clauses = [];
+    if (!required) clauses.push(`${name} === undefined`);
+    if (nullable) clauses.push(`${name} === null`);
+    clauses.push(javascriptCondition(name, type, field));
+    return {
+      declaration: `  const ${name} = value[${JSON.stringify(key)}];`,
+      condition: clauses.length === 1 ? clauses[0] : `(${clauses.join(" || ")})`,
+    };
+  });
+  return [
+    signature,
+    "  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;",
+    ...members.map(({ declaration }) => declaration),
+    `  return ${members.map(({ condition }) => condition).join("\n    && ")};`,
+    "}",
+  ];
+}
+
 const roster = resolve(schema.properties.roster.$ref);
 const detail = resolve(schema.properties.assignment_detail.$ref);
 const cppEntries = [...definitions];
+const workerAssignments = resolve(schema.properties.worker_assignments.$ref);
+const javascriptRoots = [roster, detail, workerAssignments];
+const javascriptEntries = [...definitions];
 definitions.clear();
 resolve(schema.properties.roster.$ref);
 resolve(schema.properties.worker_assignments.$ref);
@@ -233,12 +277,13 @@ const javascript = [
     return `export const ${name} = Object.freeze([${values}]);`;
   }),
   "",
+  ...javascriptEntries.flatMap(([name, model]) => [...javascriptModel(name, model), ""]),
 ].join("\n");
 
 for (const [path, output] of [
   ["../apps/client/src/coordination_contracts.generated.hpp", cpp],
   ["../apps/client-eta/app/src/main/kotlin/io/github/mangi/eta/team/WireCoordination.generated.kt", kotlin],
-  ["../services/coordination/src/wire_enums.generated.js", javascript],
+  ["../services/coordination/src/coordination_contracts.generated.js", javascript],
 ]) {
   const file = new URL(path, import.meta.url);
   if (check) {

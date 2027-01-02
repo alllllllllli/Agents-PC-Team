@@ -67,6 +67,9 @@ test('fixed members create, inspect, and review subagents within one parent atte
     agent_id: child.agent_id, name: 'Verifier', role: 'subagent', parent_agent_id: 'member', device_id: member.device_id,
     status: 'idle', current_task_id: child.task_id, parent_task_id: parent.task_id, temporary: true,
   });
+  const ownerRoster = await owner('/team/agents');
+  assert.deepEqual(ownerRoster.agents, roster.agents.filter((agent) => !agent.temporary));
+  assert.deepEqual(ownerRoster.devices, roster.devices);
   await assert.rejects(otherApi('/worker/tasks/claim', { task_id: child.task_id }), { status: 401 });
   const submitParent = { task_id: parent.task_id, attempt: parentClaim.attempt, outcome: 'pass', evidence: 'Verified parent.' };
   await assert.rejects(memberApi('/worker/tasks/submit', submitParent), { status: 409 });

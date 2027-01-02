@@ -30,7 +30,7 @@ Rust and the JavaScript service have separate data directories. Use the document
 | Tauri React frontend | Uses TypeScript types generated from the exported JSON Schema. |
 | Qt client | Uses generated validators for the coordination roster and task details. Local C++ types live in [`packages/contracts`](../packages/contracts) and [`packages/core`](../packages/core). |
 | Eta Android | Uses generated Kotlin models for the team roster and worker assignments. |
-| JavaScript service (Bun and Node.js) | Validates agent roles, collaboration modes, worker runtimes, task lifecycles, evidence outcomes, verification methods, and review decisions with [enums generated from the JSON Schema](../services/coordination/src/wire_enums.generated.js). Existing handlers still parse and assemble JSON. The [shared acceptance suite](../services/coordination-rust/README.md#check-compatibility-and-recovery) exercises the API across all three runtimes. |
+| JavaScript service (Bun and Node.js) | Uses [generated bindings](../services/coordination/src/coordination_contracts.generated.js) to validate roster, task detail, and worker assignment list responses, and to check shared enum values. Existing handlers parse and assemble the JSON. The [shared acceptance suite](../services/coordination-rust/README.md#check-compatibility-and-recovery) exercises the API across all three runtimes. |
 
 Pairing and session index APIs have their own endpoint contracts. Service authorization, task state transitions, and SQLite migrations live in the service. [Regenerate and check the schema and client bindings](../CONTRIBUTING.md#update-coordination-contracts) when editing the crate.
 
