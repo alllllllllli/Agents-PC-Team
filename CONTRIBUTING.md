@@ -10,3 +10,22 @@ Use a Git checkpoint you can build and test. The [architecture guide](docs/archi
 - If you change the shared client or Android integration, build the Android ARM64 preset and verify the affected flow on an emulator or device. For changes that cross the client and service, start with the [Windows and Android acceptance guide](docs/acceptance.md).
 
 Commit each verified change with its purpose in the commit message. In a shared worktree, select the paths that belong to your change, and review `git diff --cached` before committing. Run `./tools/backup-git.ps1 -Revision <commit>` at the verified checkpoint. The script creates or verifies a full bundle beside the repository and restores an independent checkout for a Git integrity check. Service runtime data has its own [backup procedure](docs/connectivity.md#back-up-and-restore-the-coordination-service).
+
+## Update coordination contracts
+
+Edit the Serde types under `packages/contracts-rs/src/` and check compatibility with the [coordination wire contract](docs/identity-and-task-contract.md). From the repository root, install the Tauri frontend dependencies with `npm --prefix apps/client-tauri ci`, then regenerate the schema and client files in order.
+
+```sh
+cargo run --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema --example export_schema
+npm --prefix apps/client-tauri run contracts:generate
+node tools/generate-roster-bindings.mjs
+```
+
+Commit the generated JSON Schema, TypeScript types, Qt validators, and Eta Kotlin models with the Rust change. Check all three generation steps and run the wire compatibility tests before publishing.
+
+```sh
+cargo test --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema
+cargo run --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema --example export_schema -- --check
+npm --prefix apps/client-tauri run contracts:check
+node tools/generate-roster-bindings.mjs --check
+```
