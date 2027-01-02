@@ -58,7 +58,8 @@ export type DevicePresence = "online" | "offline" | "unknown";
 
 export interface CoordinationContracts {
   assignment_detail: AssignmentDetail;
-  event: Event;
+  event: EventFor_AnyValue;
+  inbox_event: EventFor_String;
   lease: Lease;
   plan_task: PlanTask;
   review_decision: ReviewDecision;
@@ -148,9 +149,21 @@ export interface EvidenceDetail {
 }
 /**
  * This interface was referenced by `CoordinationContracts`'s JSON-Schema
- * via the `definition` "Event".
+ * via the `definition` "Event_for_AnyValue".
  */
-export interface Event {
+export interface EventFor_AnyValue {
+  actor?: string | null;
+  created_at: number;
+  kind: string;
+  payload: unknown;
+  seq: number;
+  task_id?: string | null;
+}
+/**
+ * This interface was referenced by `CoordinationContracts`'s JSON-Schema
+ * via the `definition` "Event_for_String".
+ */
+export interface EventFor_String {
   actor?: string | null;
   created_at: number;
   kind: string;
