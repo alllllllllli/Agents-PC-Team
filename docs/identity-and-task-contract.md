@@ -1,6 +1,8 @@
 # Identity and task contract
 
-This document defines the initial product-level model shared by the team view, lead-agent control plane, coordination service, and device workers. It is a design baseline, not an implemented schema. Before migration, each field must be checked against the source projects and encoded as versioned schemas with compatibility tests.
+The [Rust contracts crate](../packages/contracts-rs) defines the coordination wire models for rosters, tasks, leases, evidence, and events. Change the Serde definitions there when changing the wire contract. Keep the existing JSON keys, enum values, timestamp units, and null-versus-absent behavior compatible with released clients. SQLite migrations and state-transition rules belong to the coordination service.
+
+The sections below describe product-level identities and workflow. Use the crate for exact JSON field names and values. For example, the board lifecycle and the worker assignment state are separate fields. A worker submits evidence while an assignment is in `review`, and the board task reaches `done` after acceptance.
 
 ## Team membership
 
@@ -95,15 +97,4 @@ A result submitted for review includes structured evidence records. Evidence may
 
 ## Events
 
-The shared event stream records changes needed by the team view and clients. Initial event types are `agent.presence_changed`, `device.presence_changed`, `task.created`, `task.assigned`, `task.claimed`, `task.progressed`, `task.blocked`, `task.submitted_for_review`, `task.changes_requested`, `task.accepted`, and `task.cancelled`.
-
-Every event includes an event identifier, schema version, team identifier, occurrence time, actor identifier, and the affected entity identifier. Task events include the resulting task version. Consumers must tolerate duplicate delivery and use the event identifier and entity version to avoid applying a change twice.
-
-## Required schema decisions before implementation
-
-1. Choose a serialization and schema-validation format supported by the existing TypeScript and Dart clients.
-2. Define timestamp precision and canonical encoding.
-3. Specify whether lease duration is service-configured or task-specific.
-4. Define supported evidence content types and storage locations.
-5. Define retention and access rules for task content and shared-memory references.
-6. Add compatibility tests for mobile, console, coordination, and worker adapters.
+The task audit log stores a monotonically increasing `seq`, a `kind`, an optional `task_id` and `actor`, a JSON-encoded string `payload`, and a `created_at` timestamp in Unix milliseconds. Consumers can use `seq` as a cursor. Both coordination runtimes persist task events. The Bun runtime exposes recent events through `GET /events`.

@@ -30,7 +30,7 @@ flowchart LR
 ## Read the design
 
 - [Architecture](docs/architecture.md) describes components, boundaries, and the end-to-end flow.
-- [Identity and task contract](docs/identity-and-task-contract.md) defines the shared team identity and task lifecycle.
+- [Identity and task contract](docs/identity-and-task-contract.md) describes team identity, task lifecycle, and where to change the shared wire models.
 - [Source inventory](docs/source-inventory.md) maps the current upstream projects to candidate modules.
 - [OpenViking task references](docs/shared-memory.md) describes task-level grants and delegation.
 - [Windows and Android acceptance](docs/acceptance.md) walks through pairing, bidirectional session sync, and customer result delivery.
@@ -49,7 +49,8 @@ services/
   worker-control/      Device worker for assigned Codex and OpenCode tasks
   connectivity/        Sakura FRP administration and HTTPS endpoint probe
 packages/
-  contracts/           Shared agent, device, task, and event schemas
+  contracts-rs/        Source of truth for coordination wire models
+  contracts/           C++ compatibility types used by the Qt client
   core/                Platform-neutral C++ behavior and local session catalog
 docs/
 ```
@@ -82,7 +83,7 @@ See the [source inventory](docs/source-inventory.md) for upstream revisions and 
 
 ## Build the Windows Qt client
 
-The shared team contracts and read-only session index scanner build with MSVC and CMake.
+The C++ compatibility types and read-only session index scanner build with MSVC and CMake.
 
 ```powershell
 ./tools/build-core.ps1
