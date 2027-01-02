@@ -1,14 +1,14 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState } from "react";
 import type { FormEvent } from "react";
-
-type Runtime = "codex" | "opencode" | "manual";
-type ReviewDecision = "accept" | "return";
+import type {
+  Assignment, AssignmentDetail, CollaborationMode, PlanTask, ReviewDecision, Roster, RosterAgent, RosterDevice,
+} from "./generated/coordination-contracts";
 
 interface OwnerRequest {
   request_id: string;
   message: string;
-  collaboration_mode: "captain" | "swarm";
+  collaboration_mode: CollaborationMode;
   status: string;
   result: string | null;
   task_id: string | null;
@@ -19,51 +19,18 @@ interface OwnerRequest {
   clarifications?: { clarification_id: string; question: string; answer: string | null }[];
 }
 
-interface Assignment {
-  task_id: string;
-  agent_id: string;
-  device_id: string;
-  runtime: Runtime;
-  state: string;
-  evidence_id: number | null;
-  review_note: string | null;
-  task: { title: string; lifecycle: string; blockedBy?: string[] };
-}
-
-interface TaskDetail {
-  assignment: Assignment;
-  evidence: { content: string | null; outcome: string } | null;
-}
-
-interface Roster {
-  agents: { agent_id: string; name: string; role: string; device_id: string | null; status: string }[];
-  devices: { device_id: string; name: string; presence: string }[];
-}
-
-type Member = { agent: Roster["agents"][number]; device: Roster["devices"][number] };
+type Member = { agent: RosterAgent; device: RosterDevice };
 
 interface RequestPage {
   requests: OwnerRequest[];
   next_cursor: number | null;
 }
 
-interface TaskInput {
-  agent_id: string;
-  runtime: Runtime;
-  title: string;
-  brief: string;
-  acceptance: string;
-}
+type TaskInput = Pick<PlanTask, "agent_id" | "runtime" | "title" | "brief" | "acceptance">;
 
 interface RequestContext {
   customer_request_id: string;
   expected_clarification_id: string | null;
-}
-
-interface PlannedTask extends TaskInput {
-  id: string;
-  expected_device_id: string;
-  depends_on: string[];
 }
 
 type Operation =
@@ -71,7 +38,7 @@ type Operation =
   | { action: "detail"; request_id: string }
   | { action: "clarify"; request_id: string; clarification_id: string; expected_clarification_id: string | null; question: string }
   | ({ action: "assign"; request_id: string } & RequestContext & TaskInput)
-  | ({ action: "plan"; tasks: PlannedTask[] } & RequestContext)
+  | ({ action: "plan"; tasks: PlanTask[] } & RequestContext)
   | { action: "cancel_plan"; request_id: string }
   | { action: "task"; task_id: string }
   | { action: "review"; task_id: string; evidence_id: number; decision: ReviewDecision; note: string | null }
@@ -195,7 +162,7 @@ export function OwnerDesk({
   const [requests, setRequests] = useState<OwnerRequest[]>([]);
   const [cursor, setCursor] = useState<number | null>(null);
   const [selected, setSelected] = useState<OwnerRequest>();
-  const [tasks, setTasks] = useState<TaskDetail[]>([]);
+  const [tasks, setTasks] = useState<AssignmentDetail[]>([]);
   const [activeTaskId, setActiveTaskId] = useState<string>();
   const [showPlan, setShowPlan] = useState(false);
   const [planSize, setPlanSize] = useState(2);
@@ -269,7 +236,7 @@ export function OwnerDesk({
     const taskIds = request.task_ids?.length ? request.task_ids : request.task_id ? [request.task_id] : [];
     setTasks([]);
     setActiveTaskId(taskIds.includes(preferredTaskId ?? "") ? preferredTaskId : taskIds[0]);
-    setTasks(await Promise.all(taskIds.map((task_id) => ownerRequest<TaskDetail>({ action: "task", task_id }))));
+    setTasks(await Promise.all(taskIds.map((task_id) => ownerRequest<AssignmentDetail>({ action: "task", task_id }))));
   }
 
   async function openRequest(id: string) {
@@ -385,14 +352,14 @@ export function OwnerDesk({
     });
   }
 
-  async function review(event: FormEvent<HTMLFormElement>, detail: TaskDetail) {
+  async function review(event: FormEvent<HTMLFormElement>, detail: AssignmentDetail) {
     event.preventDefault();
     const submitter = (event.nativeEvent as SubmitEvent).submitter;
     if (!(submitter instanceof HTMLButtonElement)) return;
     const decision = submitter.value;
     if (decision !== "accept" && decision !== "return") return;
     const { task_id, evidence_id } = detail.assignment;
-    if (evidence_id === null) return;
+    if (typeof evidence_id !== "number") return;
     const note = field(new FormData(event.currentTarget), "note");
     await run(async () => {
       const result = await ownerRequest<{ assignment: Assignment }>({

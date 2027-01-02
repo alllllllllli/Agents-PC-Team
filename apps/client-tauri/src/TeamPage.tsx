@@ -1,29 +1,11 @@
 import { invoke } from "@tauri-apps/api/core";
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
+import type { Roster, RosterAgent, RosterDevice } from "./generated/coordination-contracts";
 
-interface TeamDevice {
-  device_id: string;
-  name: string;
-  platform: string;
-  presence: string;
-}
-
-interface TeamAgent {
-  agent_id: string;
-  name: string;
-  role: string;
-  parent_agent_id?: string | null;
-  device_id?: string | null;
-  status: string;
-  current_task_id?: string | null;
-}
-
-export interface Roster {
-  devices: TeamDevice[];
-  agents: TeamAgent[];
+export type TeamRoster = Roster & {
   connection_route?: "lan" | "local" | "configured";
-}
+};
 
 type TeamResult = { action: "agent_created" } | {
   action: "device_revoked";
@@ -32,7 +14,7 @@ type TeamResult = { action: "agent_created" } | {
 };
 
 interface Props {
-  roster?: Roster;
+  roster?: TeamRoster;
   deviceId: string;
   refresh: () => Promise<void>;
   onCurrentRevoked: (error?: string | null) => void;
@@ -51,13 +33,13 @@ const roles: Record<string, string> = {
 const routes = { lan: "局域网直连", local: "本机连接", configured: "使用已配置的服务地址" };
 
 interface TeamBranch {
-  agent: TeamAgent;
+  agent: RosterAgent;
   children: TeamBranch[];
 }
 
-function teamBranches(agents: TeamAgent[]) {
+function teamBranches(agents: RosterAgent[]) {
   const byId = new Map(agents.map((agent) => [agent.agent_id, agent]));
-  const byParent = new Map<string, TeamAgent[]>();
+  const byParent = new Map<string, RosterAgent[]>();
   for (const agent of agents) {
     if (!agent.parent_agent_id) continue;
     const children = byParent.get(agent.parent_agent_id) ?? [];
@@ -66,7 +48,7 @@ function teamBranches(agents: TeamAgent[]) {
   }
 
   const seen = new Set<string>();
-  function branch(agent: TeamAgent): TeamBranch {
+  function branch(agent: RosterAgent): TeamBranch {
     seen.add(agent.agent_id);
     const children: TeamBranch[] = [];
     for (const child of byParent.get(agent.agent_id) ?? []) {
@@ -92,7 +74,7 @@ export function TeamPage({ roster, deviceId, refresh, onCurrentRevoked, icon, st
   const [ownerKey, setOwnerKey] = useState("");
   const [agentName, setAgentName] = useState("");
   const [agentDevice, setAgentDevice] = useState("");
-  const [revokeTarget, setRevokeTarget] = useState<TeamDevice>();
+  const [revokeTarget, setRevokeTarget] = useState<RosterDevice>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -117,7 +99,7 @@ export function TeamPage({ roster, deviceId, refresh, onCurrentRevoked, icon, st
     }
   }
 
-  async function submit(event: FormEvent<HTMLFormElement>, confirmedDevice?: TeamDevice) {
+  async function submit(event: FormEvent<HTMLFormElement>, confirmedDevice?: RosterDevice) {
     event.preventDefault();
     if (operationInFlight.current || !ownerKey.trim()) return;
     const name = agentName.trim();

@@ -4,12 +4,12 @@ import type { FormEvent, KeyboardEvent, ReactNode } from "react";
 import { OwnerDesk } from "./OwnerDesk";
 import { SetupGuide } from "./SetupGuide";
 import { TeamPage } from "./TeamPage";
-import type { Roster } from "./TeamPage";
+import type { TeamRoster } from "./TeamPage";
+import type { CollaborationMode } from "./generated/coordination-contracts";
 import "./App.css";
 
 type Page = "chat" | "team" | "sessions" | "connection";
-type Mode = "captain" | "swarm";
-type IconName = Page | Mode | "refresh" | "plus" | "send" | "check" | "arrow";
+type IconName = Page | CollaborationMode | "refresh" | "plus" | "send" | "check" | "arrow";
 
 interface Service {
   service: string;
@@ -42,7 +42,7 @@ interface Clarification {
 interface CustomerRequest {
   request_id: string;
   message: string;
-  collaboration_mode: Mode;
+  collaboration_mode: CollaborationMode;
   created_at: number;
   status: string;
   result?: string | null;
@@ -236,7 +236,7 @@ function App() {
   const [restoringPairing, setRestoringPairing] = useState(true);
   const [savedPairingError, setSavedPairingError] = useState(false);
   const [connectionError, setConnectionError] = useState("");
-  const [mode, setMode] = useState<Mode>("captain");
+  const [mode, setMode] = useState<CollaborationMode>("captain");
   const [draft, setDraft] = useState("");
   const [answer, setAnswer] = useState("");
   const [requests, setRequests] = useState<CustomerRequest[]>([]);
@@ -245,7 +245,7 @@ function App() {
   const [selectedId, setSelectedId] = useState("");
   const [requestError, setRequestError] = useState("");
   const [sendBusy, setSendBusy] = useState(false);
-  const [roster, setRoster] = useState<Roster>();
+  const [roster, setRoster] = useState<TeamRoster>();
   const [sessions, setSessions] = useState<SessionRecord[]>([]);
   const [sessionsCapped, setSessionsCapped] = useState(false);
   const [sessionsLoaded, setSessionsLoaded] = useState(false);
@@ -438,7 +438,7 @@ function App() {
           }
         }
       } else if (target === "team") {
-        const response = await invoke<Roster>("team_roster");
+        const response = await invoke<TeamRoster>("team_roster");
         if (accountGeneration.current === generation && readInFlight.current.get(target) === read) {
           setRoster(response);
         }

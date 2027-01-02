@@ -14,6 +14,10 @@ npm run tauri build -- --bundles nsis -- --locked
 
 Find the installer under `src-tauri/target/release/bundle/nsis/` or under your `CARGO_TARGET_DIR` if set. The installed app uses Microsoft Edge WebView2. To build only the executable, replace `--bundles nsis` with `--no-bundle`.
 
+### Update the coordination types
+
+The team roster and task workflow types come from the [shared Rust contract](../../packages/contracts-rs). After updating the exported JSON Schema, run `npm run contracts:generate` from `apps/client-tauri` and commit the generated TypeScript with the schema change. `npm run build` checks that the generated types match the schema.
+
 ## Connect and pair
 
 1. Start the coordination service. The default launcher `start-coordination.cmd` uses `http://127.0.0.1:13090`. The local Rust preview uses `http://127.0.0.1:13091`.
