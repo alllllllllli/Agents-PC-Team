@@ -27,6 +27,7 @@ import io.github.mangi.eta.team.TeamLocalState
 import io.github.mangi.eta.team.TeamPendingRequest
 import io.github.mangi.eta.team.TeamSessionSync
 import io.github.mangi.eta.team.TeamStore
+import io.github.mangi.eta.team.WireRoster
 import io.github.mangi.eta.team.objects
 import io.github.mangi.eta.team.text
 import io.github.mangi.eta.ui.components.ScaffoldPage
@@ -276,14 +277,21 @@ internal fun PcTeamScreen(onBack: () -> Unit) {
                 }
             }
             TeamPage.Members -> {
-                val agents = state.roster?.objects("agents").orEmpty()
-                val devices = state.roster?.objects("devices").orEmpty()
-                teamRows("agent", agents, "agent_id", "name") { agent ->
-                    val device = devices.firstOrNull { it.text("device_id") == agent.text("device_id") }
-                    val parent = agents.firstOrNull { it.text("agent_id") == agent.text("parent_agent_id") }
-                    summary(agent.text("role"), agent.text("status"), device?.text("name"), parent?.text("name"), agent.text("current_task_id"))
+                val agents = state.roster?.agents.orEmpty()
+                val devices = state.roster?.devices.orEmpty()
+                items(agents, key = { "agent-${it.agentId}" }) { agent ->
+                    val device = devices.firstOrNull { it.deviceId == agent.deviceId }
+                    val parent = agents.firstOrNull { it.agentId == agent.parentAgentId }
+                    TeamCard {
+                        TeamInfo(
+                            agent.name,
+                            summary(agent.role.wireValue, agent.status.wireValue, device?.name, parent?.name, agent.currentTaskId),
+                        )
+                    }
                 }
-                teamRows("device", devices, "device_id", "name") { summary(it.text("platform"), it.text("presence")) }
+                items(devices, key = { "device-${it.deviceId}" }) { device ->
+                    TeamCard { TeamInfo(device.name, summary(device.platform, device.presence.wireValue)) }
+                }
                 if (state.roster != null && agents.isEmpty() && devices.isEmpty()) teamEmpty(R.string.team_empty)
             }
             TeamPage.Tasks -> {
@@ -312,8 +320,9 @@ internal fun PcTeamScreen(onBack: () -> Unit) {
                     }
                 }
                 teamRows("session", state.sessions.values.toList().asReversed(), "id", "source_session_id") { record ->
-                    summary(record.text("source"), state.roster?.objects("devices")
-                        ?.firstOrNull { it.text("device_id") == record.text("device_id") }?.text("name") ?: record.text("device_id"))
+                    val deviceId = record.text("device_id")
+                    summary(record.text("source"), state.roster?.devices
+                        ?.firstOrNull { it.deviceId == deviceId }?.name ?: deviceId)
                 }
                 if (state.moreSessions) {
                     item(key = "team_more_sessions") {
@@ -337,7 +346,7 @@ private class TeamScreenState {
     var error by mutableStateOf<Int?>(null)
     var loaded by mutableStateOf<TeamPage?>(null)
     var confirmForget by mutableStateOf(false)
-    var roster by mutableStateOf<JSONObject?>(null)
+    var roster by mutableStateOf<WireRoster?>(null)
     var requests by mutableStateOf<List<JSONObject>>(emptyList())
     var selectedRequest by mutableStateOf<String?>(null)
     var requestCursor by mutableStateOf<String?>(null)

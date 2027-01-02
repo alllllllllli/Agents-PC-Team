@@ -8,6 +8,8 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.json.Json
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.HttpUrl
@@ -57,8 +59,14 @@ internal class TeamApi(context: Context) {
     suspend fun heartbeat(connection: TeamConnection) =
         request(connection, "/devices/heartbeat", JSONObject(), retryOnOrigin = true)
 
-    suspend fun roster(connection: TeamConnection) =
-        request(connection, "/team/roster")
+    suspend fun roster(connection: TeamConnection): WireRoster {
+        val response = request(connection, "/team/roster")
+        return try {
+            rosterJson.decodeFromString<WireRoster>(response.toString())
+        } catch (_: SerializationException) {
+            throw TeamApiError(200, "INVALID_RESPONSE")
+        }
+    }
 
     suspend fun tasks(connection: TeamConnection) =
         request(connection, "/worker/tasks").objects("assignments")
@@ -183,6 +191,7 @@ internal class TeamApi(context: Context) {
     private companion object {
         const val MAX_RESPONSE_BYTES = 2L * 1024 * 1024
         val jsonType = "application/json; charset=utf-8".toMediaType()
+        val rosterJson = Json { ignoreUnknownKeys = true }
         val tokenFormat = Regex("[A-Za-z0-9_-]{16,256}")
         val errorFormat = Regex("[A-Z][A-Z0-9_]{0,63}")
         val debugHosts = setOf("127.0.0.1", "::1", "10.0.2.2")

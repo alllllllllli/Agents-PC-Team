@@ -178,6 +178,15 @@ else()
 endif()
 
 if(BUILD_TESTING)
+    add_executable(agents_pc_team_roster_tests tests/coordination_roster_tests.cpp)
+    target_compile_features(agents_pc_team_roster_tests PRIVATE cxx_std_20)
+    target_include_directories(agents_pc_team_roster_tests PRIVATE src)
+    target_link_libraries(agents_pc_team_roster_tests PRIVATE Qt6::Core)
+    add_test(NAME agents_pc_team_roster_tests COMMAND agents_pc_team_roster_tests)
+    set_tests_properties(agents_pc_team_roster_tests PROPERTIES
+        ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:$<TARGET_FILE_DIR:Qt6::Core>"
+    )
+
     add_executable(agents_pc_team_local_session_tests
         tests/local_sessions_tests.cpp
         src/local_sessions.cpp

@@ -1,4 +1,5 @@
 #include "coordination_network.hpp"
+#include "coordination_roster.generated.hpp"
 #include "customer_page.hpp"
 #include "device_credentials.hpp"
 #include "local_sessions.hpp"
@@ -160,6 +161,14 @@ DeviceReply read_device_reply(QNetworkReply* reply) {
     }
     reply->deleteLater();
     return {response, error};
+}
+
+DeviceReply read_roster_reply(QNetworkReply* reply) {
+    auto result = read_device_reply(reply);
+    if (result.error.isEmpty() && !coordination_wire::matchesRoster(result.body)) {
+        result.error = "服务未返回有效的设备和成员名册。";
+    }
+    return result;
 }
 
 QList<QPair<QString, QString>> assignment_members(const QJsonObject& roster, const QString& excluded = {}) {
@@ -331,10 +340,10 @@ private:
             auto* roster = network_->get(roster_request);
             connect(roster, &QNetworkReply::finished, this, [this, roster, version] {
                 const auto status = roster->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                const auto result = read_device_reply(roster);
+                const auto result = read_roster_reply(roster);
                 if (version != setup_check_version_) return;
                 if (status == 401 || status == 403) setup_device_ = "rejected";
-                else if (result.error.isEmpty() && result.body.value("devices").isArray()) setup_device_ = "paired";
+                else if (result.error.isEmpty()) setup_device_ = "paired";
                 else setup_device_ = "unverified";
             });
         });
@@ -628,7 +637,7 @@ private:
         auto* reply = network_->get(device_request(endpoint, "/team/roster", device_token));
         connect(reply, &QNetworkReply::finished, this, [this, reply, button, endpoint, owner_token, connection_matches] {
             button->setEnabled(true);
-            const auto result = read_device_reply(reply);
+            const auto result = read_roster_reply(reply);
             if (!connection_matches()) return;
             if (!result.error.isEmpty()) {
                 team_state_->setText("读取团队名册失败：" + result.error);
@@ -836,21 +845,14 @@ private:
             auto* reply = network_->get(device_request(endpoint, "/team/roster", token));
             connect(reply, &QNetworkReply::finished, this, [this, reply, still_current, device_id] {
                 finish_team_roster_refresh();
-                const auto result = read_device_reply(reply);
+                const auto result = read_roster_reply(reply);
                 if (!still_current()) return;
                 if (!result.error.isEmpty()) {
                     clear_team_roster();
                     team_state_->setText("名册读取失败：" + result.error);
                     return;
                 }
-                const auto devices = result.body.value("devices");
-                const auto agents = result.body.value("agents");
-                if (!devices.isArray() || !agents.isArray()) {
-                    clear_team_roster();
-                    team_state_->setText("服务未返回有效的设备和成员名册。");
-                    return;
-                }
-                render_team_roster(devices.toArray(), agents.toArray());
+                render_team_roster(result.body.value("devices").toArray(), result.body.value("agents").toArray());
                 roster_device_id_ = device_id;
             });
         });
@@ -1157,7 +1159,7 @@ private:
                 [this, reply, endpoint, owner_token, customer_request_id, customer_message,
                  latest_clarification_id, report] {
             assignment_roster_pending_ = false;
-            const auto result = read_device_reply(reply);
+            const auto result = read_roster_reply(reply);
             if (endpoint != device_service_url(endpoint_input_->text())
                 || endpoint != owner_credential_endpoint_ || owner_token != token_input_->text().trimmed().toUtf8()) return;
             if (!result.error.isEmpty()) {
@@ -1501,7 +1503,7 @@ private:
         connect(roster_reply, &QNetworkReply::finished, panel,
                 [this, roster_reply, panel, status, endpoint, owner_token, task_id, current_agent,
                  connection_matches] {
-            const auto result = read_device_reply(roster_reply);
+            const auto result = read_roster_reply(roster_reply);
             panel->setEnabled(true);
             if (!connection_matches()) {
                 status->setText("协调服务连接已更改，请重新打开任务详情。");
