@@ -13,7 +13,7 @@ Commit each verified change with its purpose in the commit message. In a shared 
 
 ## Update coordination contracts
 
-Edit the Serde types under `packages/contracts-rs/src/` and check compatibility with the [coordination wire contract](docs/identity-and-task-contract.md). From the repository root, install the Tauri frontend dependencies with `npm --prefix apps/client-tauri ci`, then regenerate the schema and client files in order.
+Edit the Serde types under `packages/contracts-rs/src/` and check compatibility with the [coordination wire contract](docs/identity-and-task-contract.md). From the repository root, install the Tauri frontend dependencies with `npm --prefix apps/client-tauri ci`, then regenerate the schema and bindings in order.
 
 ```sh
 cargo run --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema --example export_schema
@@ -21,7 +21,7 @@ npm --prefix apps/client-tauri run contracts:generate
 node tools/generate-coordination-bindings.mjs
 ```
 
-Commit the generated JSON Schema, TypeScript types, Qt validators, and Eta Kotlin models with the Rust change. Check all three generation steps and run the wire compatibility tests before publishing.
+Commit the generated JSON Schema, TypeScript types, Qt validators, Eta Kotlin models, and JavaScript service enums with the Rust change. Check all three generation steps and run the wire compatibility tests before publishing. If an enum changes, update any service state transitions and SQLite constraints that use it in the same change.
 
 ```sh
 cargo test --locked --manifest-path packages/contracts-rs/Cargo.toml --features schema

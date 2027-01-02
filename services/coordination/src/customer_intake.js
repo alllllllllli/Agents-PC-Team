@@ -1,5 +1,6 @@
 import { assertNonEmptyString, TeamError, TERMINAL } from './domain.js';
 import { normalizeMemoryRefs } from './openviking_memory.js';
+import { CollaborationMode } from './wire_enums.generated.js';
 
 const PAGE_SIZE = 30;
 const MAX_CLARIFICATIONS = 8;
@@ -279,7 +280,7 @@ export function createCustomerIntakeRoutes({ board, directory, assignTask, close
     const requestId = assertNonEmptyString(body.request_id, 'request_id', 128);
     const message = assertNonEmptyString(body.message, 'message', 4000);
     const mode = Object.hasOwn(body, 'collaboration_mode') ? body.collaboration_mode : 'captain';
-    if (mode !== 'captain' && mode !== 'swarm') {
+    if (!CollaborationMode.includes(mode)) {
       throw new TeamError('INVALID_FIELD', 'collaboration_mode must be captain or swarm');
     }
     return board.tx(() => {

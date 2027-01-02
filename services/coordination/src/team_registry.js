@@ -4,13 +4,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
 import { TeamError } from './domain.js';
+import { AgentRole } from './wire_enums.generated.js';
 
 const PAIR_CODE_BYTES = 16;
 const DEVICE_TOKEN_BYTES = 32;
 const DEFAULT_PAIRING_SECONDS = 600;
 const MAX_PAIRING_SECONDS = 3600;
 const ONLINE_WINDOW_MS = 60_000;
-const ROLES = new Set(['lead', 'member', 'subagent']);
 const AGENT_STATUSES = new Set(['idle', 'working', 'waiting', 'blocked']);
 
 function invalid(message) {
@@ -233,7 +233,7 @@ export class TeamRegistry {
     const name = validText(agent.name, 'name', 120);
     const deviceId = nullableIdentifier(agent.device_id, 'device_id');
     const parentId = nullableIdentifier(agent.parent_agent_id, 'parent_agent_id');
-    if (!ROLES.has(agent.role)) invalid('Unsupported agent role');
+    if (!AgentRole.includes(agent.role)) invalid('Unsupported agent role');
     if (parentId === agentId) invalid('An agent cannot be its own parent');
     if (agent.role === 'lead' && parentId !== null) invalid('The lead agent cannot have a parent');
     if (agent.role === 'subagent' && parentId === null) invalid('A subagent requires a parent agent');

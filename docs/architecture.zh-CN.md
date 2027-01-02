@@ -18,7 +18,9 @@ GitHub 默认分支 `main` 的提交 `488e6b4` 已包含共享 Rust 契约和更
 
 `packages/contracts-rs` 使用 Rust 和 Serde 定义团队名册、任务与分派、租约、证据、事件和计划任务输入。Rust 协调服务与 Tauri 的 Rust 后端直接引用该 crate。导出的 JSON Schema 用于生成 React 的 TypeScript 类型、Eta 的名册与分派模型，以及 Qt 的名册与任务详情校验器。
 
-`packages/contracts` 保留 Qt 客户端所用的 C++ 兼容类型。配对与会话索引继续使用各自的接口契约。
+默认 Bun 服务和 Node.js 备用路径使用 [Schema 生成的 JavaScript 枚举](../services/coordination/src/wire_enums.generated.js) 校验成员角色、协作模式、执行环境、任务状态、证据结果、核验方式和审核决定。JavaScript HTTP 处理器仍负责解析和组装请求与响应。
+
+[`packages/contracts`](../packages/contracts) 保留 Qt 客户端所用的 C++ 兼容类型。配对与会话索引继续使用各自的接口契约。
 
 ## 启动协调服务
 

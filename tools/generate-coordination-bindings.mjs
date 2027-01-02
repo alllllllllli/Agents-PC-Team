@@ -211,9 +211,34 @@ const kotlin = [
   ...kotlinEntries.flatMap(([name, model]) => [...kotlinModel(name, model), ""]),
 ].join("\n");
 
+const serviceEnums = [
+  "AgentRole",
+  "CollaborationMode",
+  "EvidenceOutcome",
+  "ReviewDecision",
+  "Runtime",
+  "TaskLifecycle",
+  "VerificationMethod",
+];
+const javascript = [
+  notice,
+  "",
+  ...serviceEnums.map((name) => {
+    const model = (schema.$defs ?? schema.definitions)[name];
+    if (model?.type !== "string" || !Array.isArray(model.enum)
+        || !model.enum.length || model.enum.some((value) => typeof value !== "string")) {
+      throw new Error(`Expected a string enum in the coordination schema: ${name}`);
+    }
+    const values = model.enum.map((value) => JSON.stringify(value)).join(", ");
+    return `export const ${name} = Object.freeze([${values}]);`;
+  }),
+  "",
+].join("\n");
+
 for (const [path, output] of [
   ["../apps/client/src/coordination_contracts.generated.hpp", cpp],
   ["../apps/client-eta/app/src/main/kotlin/io/github/mangi/eta/team/WireCoordination.generated.kt", kotlin],
+  ["../services/coordination/src/wire_enums.generated.js", javascript],
 ]) {
   const file = new URL(path, import.meta.url);
   if (check) {

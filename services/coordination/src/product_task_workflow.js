@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 
-import { assertNonEmptyString, taskReady, TeamError, TERMINAL } from './domain.js';
+import { assertNonEmptyString, OUTCOMES, taskReady, TeamError, TERMINAL } from './domain.js';
 import { normalizeMemoryRefs } from './openviking_memory.js';
 import { blobRef } from './refs.js';
+import { ReviewDecision, Runtime } from './wire_enums.generated.js';
 
 const leaseMs = 90_000;
 const MAX_EVIDENCE_BYTES = 80_000;
@@ -312,7 +313,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       const parent = requireParent(identity, body.parent_task_id, body.parent_attempt);
       assertMemoryScope(parent.task_id, refs);
       const runtime = body.runtime ?? parent.runtime;
-      if (!['codex', 'opencode', 'manual'].includes(runtime)) {
+      if (!Runtime.includes(runtime)) {
         throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
       }
       const children = childTasks.all(parent.task_id).filter((child) => child.parent_attempt === parent.attempt);
@@ -350,7 +351,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
       ? '' : assertNonEmptyString(body.acceptance, 'acceptance', 4000);
     const runtime = body.runtime ?? 'manual';
     const refs = configuredRefs(body.memory_refs);
-    if (!['codex', 'opencode', 'manual'].includes(runtime)) {
+    if (!Runtime.includes(runtime)) {
       throw new TeamError('INVALID_FIELD', 'runtime must be codex, opencode, or manual');
     }
     const roster = teamRoster({ accountId: directory.accountId });
@@ -462,7 +463,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
 
   function submit(identity, body) {
     const output = Buffer.from(assertNonEmptyString(body.evidence, 'evidence', MAX_EVIDENCE_BYTES), 'utf8');
-    if (output.length > MAX_EVIDENCE_BYTES || !['pass', 'fail', 'unknown'].includes(body.outcome)) {
+    if (output.length > MAX_EVIDENCE_BYTES || !OUTCOMES.includes(body.outcome)) {
       throw new TeamError('INVALID_FIELD', 'Evidence is too large or the outcome is unsupported');
     }
     return board.tx(() => {
@@ -487,7 +488,7 @@ export function createProductTaskWorkflow({ board, directory, readMemory }) {
   }
 
   function reviewEvidence(row, body, reviewerId) {
-    if (!['accept', 'return'].includes(body.decision)) {
+    if (!ReviewDecision.includes(body.decision)) {
       throw new TeamError('INVALID_FIELD', 'decision must be accept or return');
     }
     if (row.state === 'accepted' && body.decision === 'accept' && body.evidence_id === row.evidence_id) {

@@ -17,9 +17,10 @@
  * 而且所有判定函数都接受显式传入的 identity，测试不需要真的读系统。
  */
 import os from 'node:os';
+import { EvidenceOutcome, TaskLifecycle, VerificationMethod } from './wire_enums.generated.js';
 
-export const LIFECYCLES = ['open', 'claimed', 'working', 'blocked', 'done', 'canceled'];
-export const OUTCOMES = ['pass', 'fail', 'unknown'];
+export const LIFECYCLES = TaskLifecycle;
+export const OUTCOMES = EvidenceOutcome;
 /** 终态：不能再改，也不能再报证据。 */
 export const TERMINAL = new Set(['done', 'canceled']);
 
@@ -31,7 +32,7 @@ export const TERMINAL = new Set(['done', 'canceled']);
  * "disk-hash / diskHash / 磁盘哈希 / hash" 四种写法，聚合统计就废了。
  * 三种覆盖现有全部场景：代码自己算的哈希、人工看过的复核、跑过测试。
  */
-export const VERIFICATION_METHODS = ['disk-hash', 'manual-review', 'test-run'];
+export const VERIFICATION_METHODS = VerificationMethod;
 
 export class TeamError extends Error {
   constructor(code, message, detail) {
