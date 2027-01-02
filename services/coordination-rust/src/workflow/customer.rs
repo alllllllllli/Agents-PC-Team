@@ -1,6 +1,10 @@
+use agents_pc_team_contracts::{CollaborationMode, PlanTask, Runtime};
+use serde::Deserialize;
+
 use super::{
     Connection, HashMap, OptionalExtension, Result, StatusCode, Value, assign, cancel_task,
-    conflict, error, id, invalid, json, lead, now, params, query_id, row_object, rows, text,
+    conflict, error, id, invalid, json, lead, now, params, parse_runtime, query_id, row_object,
+    rows, text,
 };
 
 const PAGE_SIZE: usize = 30;
@@ -154,16 +158,15 @@ pub(super) fn submit(db: &Connection, account: &str, body: &Value) -> Result<Val
     let request = id(body, "request_id")?;
     let message = text(&body["message"], "message", 4000)?;
     let mode = match body.get("collaboration_mode") {
-        None => "captain",
-        Some(mode) => mode
-            .as_str()
-            .filter(|mode| matches!(*mode, "captain" | "swarm"))
-            .ok_or_else(|| invalid("collaboration_mode must be captain or swarm"))?,
+        None => CollaborationMode::default(),
+        Some(mode) => CollaborationMode::deserialize(mode)
+            .map_err(|_| invalid("collaboration_mode must be captain or swarm"))?,
     };
+    let mode = json!(mode);
     db.execute(
         "INSERT INTO product_customer_request (account_id, request_id, message, collaboration_mode, created_at)
          VALUES (?1, ?2, ?3, ?4, ?5) ON CONFLICT (account_id, request_id) DO NOTHING",
-        params![account, request, message, mode, now()],
+        params![account, request, message, mode.as_str(), now()],
     )?;
     let row = find(db, account, &request)?;
     if row["message"] != message || row["collaboration_mode"] != mode {
@@ -365,9 +368,8 @@ pub(super) fn dispatch(
     }
     let mut assignment = assign(db, directory, account, body, Some(&request_id), false)?;
     link(db, &request, &assignment.task_id)?;
-    assignment.collaboration_mode =
-        serde_json::from_value(request["collaboration_mode"].clone())
-            .map_err(|error| crate::api::ApiError::internal(error.to_string()))?;
+    assignment.collaboration_mode = CollaborationMode::deserialize(&request["collaboration_mode"])
+        .map_err(|error| crate::api::ApiError::internal(error.to_string()))?;
     Ok(
         json!({"request": view(db, &find(db, account, &request_id)?, true)?, "assignment": assignment}),
     )
@@ -395,7 +397,7 @@ pub(super) fn relay(db: &Connection, account: &str, body: &Value) -> Result<Valu
     request_view(db, &find(db, account, &request_id)?, true)
 }
 
-fn normalize_plan(value: &Value) -> Result<Vec<Value>> {
+fn normalize_plan(value: &Value) -> Result<Vec<PlanTask>> {
     let entries = value
         .as_array()
         .filter(|entries| (2..=4).contains(&entries.len()))
@@ -406,44 +408,41 @@ fn normalize_plan(value: &Value) -> Result<Vec<Value>> {
     for entry in entries {
         let task_id = text(&entry["id"], "id", 64)?;
         let device = id(entry, "expected_device_id")?;
-        let mut dependencies = std::collections::HashSet::new();
-        let depends_on = if entry["depends_on"].is_null() {
+        let entries = if entry["depends_on"].is_null() {
             &[][..]
         } else {
             entry["depends_on"]
                 .as_array()
                 .ok_or_else(|| invalid("depends_on must be an array"))?
         };
-        if ids.contains(&task_id)
-            || depends_on.iter().any(|dependency| {
-                !dependency
-                    .as_str()
-                    .is_some_and(|name| ids.contains(name) && dependencies.insert(name))
-            })
-        {
-            return Err(invalid(
-                "Plan task IDs must be unique and dependencies must refer to earlier tasks",
-            ));
+        let invalid_dependencies =
+            || invalid("Plan task IDs must be unique and dependencies must refer to earlier tasks");
+        if ids.contains(&task_id) {
+            return Err(invalid_dependencies());
+        }
+        let mut dependencies = std::collections::HashSet::new();
+        let mut depends_on = Vec::new();
+        for entry in entries {
+            let dependency = entry
+                .as_str()
+                .filter(|name| ids.contains(*name) && dependencies.insert(*name))
+                .ok_or_else(invalid_dependencies)?;
+            depends_on.push(dependency.to_owned());
         }
         ids.insert(task_id.clone());
         devices.insert(device.clone());
         super::assert_no_memory(&entry["memory_refs"])?;
-        let runtime = if entry["runtime"].is_null() {
-            "manual"
-        } else {
-            entry["runtime"]
-                .as_str()
-                .filter(|runtime| matches!(*runtime, "manual" | "codex" | "opencode"))
-                .ok_or_else(|| invalid("runtime must be codex, opencode, or manual"))?
-        };
-        plan.push(json!({
-            "id": task_id, "depends_on": depends_on, "expected_device_id": device,
-            "agent_id": id(entry, "agent_id")?, "runtime": runtime,
-            "title": text(&entry["title"], "title", 200)?,
-            "brief": text(&entry["brief"], "brief", 4000)?,
-            "acceptance": text(&entry["acceptance"], "acceptance", 4000)?,
-            "memory_refs": [],
-        }));
+        let runtime = parse_runtime(&entry["runtime"], Runtime::Manual)?;
+        plan.push(PlanTask {
+            id: task_id,
+            depends_on,
+            expected_device_id: device,
+            agent_id: id(entry, "agent_id")?,
+            runtime,
+            title: text(&entry["title"], "title", 200)?,
+            brief: text(&entry["brief"], "brief", 4000)?,
+            acceptance: text(&entry["acceptance"], "acceptance", 4000)?,
+        });
     }
     if devices.len() < 2 {
         return Err(invalid("A request plan must use at least two devices"));
@@ -461,7 +460,16 @@ pub(super) fn plan(
     let request = find(db, account, &request_id)?;
     let sequence = request["sequence"].as_i64().expect("request sequence");
     let plan = normalize_plan(&body["tasks"])?;
-    let payload = json!(plan);
+    let payload = Value::Array(
+        plan.iter()
+            .map(|entry| {
+                let mut stored = json!(entry);
+                // Older coordinators include this field when comparing a retried plan.
+                stored["memory_refs"] = json!([]);
+                stored
+            })
+            .collect(),
+    );
     let prior = db
         .query_row(
             "SELECT payload FROM product_customer_plan WHERE request_sequence = ?1",
@@ -488,14 +496,12 @@ pub(super) fn plan(
     let mut assigned = HashMap::<String, String>::new();
     let mut first_task = None;
     for (position, entry) in plan.into_iter().enumerate() {
-        let task_id = entry["id"].as_str().expect("plan ID").to_owned();
-        let dependencies = entry["depends_on"]
-            .as_array()
-            .expect("plan dependencies")
+        let dependencies = entry
+            .depends_on
             .iter()
-            .map(|dependency| &assigned[dependency.as_str().expect("dependency ID")])
+            .map(|dependency| &assigned[dependency])
             .collect::<Vec<_>>();
-        let mut assignment_body = entry;
+        let mut assignment_body = json!(entry);
         assignment_body["request_id"] = json!(position.to_string());
         assignment_body["blocked_by"] = json!(dependencies);
         let assignment = assign(
@@ -512,7 +518,7 @@ pub(super) fn plan(
             params![sequence, position as i64, service_id],
         )?;
         first_task.get_or_insert_with(|| service_id.clone());
-        assigned.insert(task_id, service_id);
+        assigned.insert(entry.id, service_id);
     }
     db.execute(
         "UPDATE product_customer_request SET task_id = ?2 WHERE sequence = ?1",
