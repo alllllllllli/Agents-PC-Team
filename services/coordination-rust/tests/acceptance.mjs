@@ -484,6 +484,14 @@ try {
 
   const phoneHeaders = deviceHeaders(phone);
   const workerHeaders = deviceHeaders(worker);
+  const roster = await request('/team/roster', { headers: phoneHeaders });
+  assert.equal(roster.account_id, accountId);
+  const lead = roster.agents.find(({ agent_id }) => agent_id === 'lead');
+  assert.equal(lead.role, 'lead');
+  assert.equal(lead.device_id, null);
+  assert.equal(lead.parent_agent_id, null);
+  assert.equal(Object.hasOwn(lead, 'temporary'), false);
+  assert.equal(roster.agents.find(({ agent_id }) => agent_id === 'worker').parent_agent_id, 'lead');
   const intake = { request_id: 'acceptance-request', message: 'Calculate 6 times 7.' };
   const invalidMode = await request('/customer/requests', {
     headers: phoneHeaders, body: { ...intake, collaboration_mode: 'invalid' }, status: 400,
@@ -523,6 +531,13 @@ try {
   assert.equal(assigned.assignment.device_id, worker.device_id);
   assert.equal(assigned.request.task_id, taskId);
   assert.equal(assigned.assignment.state, 'assigned');
+  assert.equal(assigned.assignment.task.task_id, taskId);
+  assert.equal(assigned.assignment.task.version, assigned.assignment.task.revision);
+  assert.deepEqual(assigned.assignment.task.blockedBy, []);
+  assert.equal(assigned.assignment.task.lease_until, null);
+  assert.equal(assigned.assignment.evidence_id, null);
+  assert.equal(Object.hasOwn(assigned.assignment, 'attempt'), false);
+  assert.equal(Object.hasOwn(assigned.assignment, 'parent_task_id'), false);
 
   await startService(initialImplementation, source);
   await assertDeviceRestored(desktop, 'Windows test client');
@@ -537,7 +552,10 @@ try {
   const claim = await request('/worker/tasks/claim', { headers: workerHeaders, body: { task_id: taskId } });
   assert.equal(claim.assignment.state, 'running');
   assert.ok(claim.attempt);
-  assert.ok(claim.lease_ms > 0);
+  assert.ok(Number.isSafeInteger(claim.lease_ms) && claim.lease_ms > 0);
+  assert.ok(Number.isSafeInteger(claim.assignment.task.lease_until));
+  assert.equal(claim.assignment.task.lease_owner, 'worker');
+  assert.equal(Object.hasOwn(claim.assignment, 'attempt'), false);
   const action = { task_id: taskId, attempt: claim.attempt };
   await killService();
   await startService(initialImplementation, source);
@@ -554,6 +572,13 @@ try {
   const submitted = await request('/worker/tasks/submit', { headers: workerHeaders, body: submission });
   assert.equal(submitted.assignment.state, 'review');
   assert.ok(submitted.assignment.evidence_id);
+  const reported = (await taskDetail(taskId)).evidence;
+  assert.equal(reported.evidence_id, submitted.assignment.evidence_id);
+  assert.equal(reported.task_id, taskId);
+  assert.equal(reported.outcome, 'pass');
+  assert.equal(reported.executed, 1);
+  assert.equal(reported.admissible, 1);
+  assert.equal(reported.content, evidence);
   const replayedEvidence = await request('/worker/tasks/submit', { headers: workerHeaders, body: submission });
   assert.equal(replayedEvidence.assignment.evidence_id, submitted.assignment.evidence_id);
 
