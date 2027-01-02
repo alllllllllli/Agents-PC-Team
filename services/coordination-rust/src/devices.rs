@@ -4,6 +4,7 @@ use std::path::Path;
 use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
+use agents_pc_team_contracts::{AgentStatus, DevicePresence, Roster, RosterAgent, RosterDevice};
 use axum::http::HeaderMap;
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use rand::{RngCore, rngs::OsRng};
@@ -13,7 +14,7 @@ use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::api::ApiError;
-use crate::db::{self, now_ms};
+use crate::db::{self, now_ms, stored_enum};
 
 const PAIR_CODE_BYTES: usize = 16;
 const DEVICE_TOKEN_BYTES: usize = 32;
@@ -370,11 +371,11 @@ impl Devices {
         Ok(json!({"agent_id": agent_id}))
     }
 
-    pub(crate) fn roster(&self) -> Result<Value, ApiError> {
+    pub(crate) fn roster(&self) -> Result<Roster, ApiError> {
         self.roster_for(self.account_id())
     }
 
-    pub(crate) fn roster_for(&self, account_id: &str) -> Result<Value, ApiError> {
+    pub(crate) fn roster_for(&self, account_id: &str) -> Result<Roster, ApiError> {
         let online_since = now_ms() - ONLINE_WINDOW_MS;
         let db = self.db()?;
         let mut query = db.prepare(
@@ -388,18 +389,18 @@ impl Devices {
             let device_id: String = row.get(0)?;
             let last_seen_at: Option<i64> = row.get(3)?;
             let presence = match last_seen_at {
-                Some(last_seen_at) if last_seen_at >= online_since => "online",
-                Some(_) => "offline",
-                None => "unknown",
+                Some(last_seen_at) if last_seen_at >= online_since => DevicePresence::Online,
+                Some(_) => DevicePresence::Offline,
+                None => DevicePresence::Unknown,
             };
-            devices.push(json!({
-                "device_id": device_id,
-                "name": row.get::<_, String>(1)?,
-                "platform": row.get::<_, String>(2)?,
-                "last_seen_at": last_seen_at,
-                "presence": presence,
-            }));
-            presence_by_device.insert(device_id, presence);
+            presence_by_device.insert(device_id.clone(), presence);
+            devices.push(RosterDevice {
+                device_id,
+                name: row.get(1)?,
+                platform: row.get(2)?,
+                last_seen_at,
+                presence,
+            });
         }
         let mut query = db.prepare(
             "SELECT agent_id, name, role, parent_agent_id, device_id, status, current_task_id
@@ -410,22 +411,30 @@ impl Devices {
             .query_map([account_id], |row| {
                 let device_id: Option<String> = row.get(4)?;
                 let status = match device_id.as_deref() {
-                    Some(id) if presence_by_device.get(id) == Some(&"online") => row.get(5)?,
-                    Some(_) => "offline".to_owned(),
-                    None => "unknown".to_owned(),
+                    Some(id) if presence_by_device.get(id) == Some(&DevicePresence::Online) => {
+                        stored_enum(row, "status")?
+                    }
+                    Some(_) => AgentStatus::Offline,
+                    None => AgentStatus::Unknown,
                 };
-                Ok(json!({
-                    "agent_id": row.get::<_, String>(0)?,
-                    "name": row.get::<_, String>(1)?,
-                    "role": row.get::<_, String>(2)?,
-                    "parent_agent_id": row.get::<_, Option<String>>(3)?,
-                    "device_id": device_id,
-                    "status": status,
-                    "current_task_id": row.get::<_, Option<String>>(6)?,
-                }))
+                Ok(RosterAgent {
+                    agent_id: row.get(0)?,
+                    name: row.get(1)?,
+                    role: stored_enum(row, "role")?,
+                    parent_agent_id: row.get(3)?,
+                    device_id,
+                    status,
+                    current_task_id: row.get(6)?,
+                    parent_task_id: None,
+                    temporary: false,
+                })
             })?
             .collect::<rusqlite::Result<Vec<_>>>()?;
-        Ok(json!({"account_id": account_id, "devices": devices, "agents": agents}))
+        Ok(Roster {
+            account_id: account_id.to_owned(),
+            devices,
+            agents,
+        })
     }
 }
 

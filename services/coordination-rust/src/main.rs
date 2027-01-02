@@ -325,8 +325,12 @@ fn dispatch(
         "/devices/pair-code" => service.devices.issue_pairing_code(body),
         "/devices/revoke" => service.devices.revoke(body),
         "/team/agents/upsert" => service.devices.upsert_agent(body),
-        "/team/roster" => service.workflow.roster(service.devices.roster()?, true),
-        "/team/agents" => service.workflow.roster(service.devices.roster()?, false),
+        "/team/roster" => Ok(json!(
+            service.workflow.roster(service.devices.roster()?, true)?
+        )),
+        "/team/agents" => Ok(json!(
+            service.workflow.roster(service.devices.roster()?, false)?
+        )),
         "/devices/heartbeat" => service.devices.heartbeat(device()?, body),
         "/session-index/sync" => service.sessions.sync(device()?, body),
         "/session-index/changes" => service.sessions.changes(device()?, query),

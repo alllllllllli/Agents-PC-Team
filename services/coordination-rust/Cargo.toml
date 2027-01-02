@@ -6,6 +6,7 @@ publish = false
 license = "MIT"
 
 [dependencies]
+agents-pc-team-contracts = { path = "../../packages/contracts-rs" }
 axum = "0.8"
 base64 = "0.22"
 fs2 = "0.4"

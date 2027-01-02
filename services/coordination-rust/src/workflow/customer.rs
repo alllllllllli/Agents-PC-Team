@@ -364,9 +364,10 @@ pub(super) fn dispatch(
         latest_matches(body, clarifications(db, &request)?.last())?;
     }
     let mut assignment = assign(db, directory, account, body, Some(&request_id), false)?;
-    let task_id = assignment["task_id"].as_str().expect("assignment task ID");
-    link(db, &request, task_id)?;
-    assignment["collaboration_mode"] = request["collaboration_mode"].clone();
+    link(db, &request, &assignment.task_id)?;
+    assignment.collaboration_mode =
+        serde_json::from_value(request["collaboration_mode"].clone())
+            .map_err(|error| crate::api::ApiError::internal(error.to_string()))?;
     Ok(
         json!({"request": view(db, &find(db, account, &request_id)?, true)?, "assignment": assignment}),
     )
@@ -505,13 +506,13 @@ pub(super) fn plan(
             Some(&request_id),
             true,
         )?;
-        let service_id = assignment["task_id"].as_str().expect("assigned task ID");
+        let service_id = assignment.task_id;
         db.execute(
             "INSERT INTO product_customer_plan_task VALUES (?1, ?2, ?3)",
             params![sequence, position as i64, service_id],
         )?;
-        first_task.get_or_insert_with(|| service_id.to_owned());
-        assigned.insert(task_id, service_id.to_owned());
+        first_task.get_or_insert_with(|| service_id.clone());
+        assigned.insert(task_id, service_id);
     }
     db.execute(
         "UPDATE product_customer_request SET task_id = ?2 WHERE sequence = ?1",

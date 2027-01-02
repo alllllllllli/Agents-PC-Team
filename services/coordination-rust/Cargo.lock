@@ -3,9 +3,18 @@
 version = 4
 
 [[package]]
+name = "agents-pc-team-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "agents-pc-team-coordination"
 version = "0.1.0"
 dependencies = [
+ "agents-pc-team-contracts",
  "axum",
  "base64",
  "fs2",

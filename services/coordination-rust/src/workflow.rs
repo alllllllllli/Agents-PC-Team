@@ -4,15 +4,23 @@ mod swarm;
 
 use std::collections::{HashMap, HashSet};
 
+use agents_pc_team_contracts::{
+    AgentRole, AgentStatus, Assignment, AssignmentDetail, AssignmentState, DevicePresence,
+    Evidence, EvidenceDetail, EvidenceOutcome, Lease, ReviewDecision, Roster, RosterAgent, Runtime,
+    Task, TaskLifecycle,
+};
 use axum::http::StatusCode;
 use rusqlite::{
-    Connection, OptionalExtension, Params, Row, TransactionBehavior, params, types::ValueRef,
+    Connection, OptionalExtension, Params, Row, TransactionBehavior, params,
+    types::{Type, ValueRef},
 };
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::api::{ApiError, Result};
+use crate::db::{required_unsigned, stored_enum, unsigned};
 
 const LEASE_MS: i64 = 90_000;
 const MAX_EVIDENCE_BYTES: usize = 80_000;
@@ -172,68 +180,114 @@ fn event(db: &Connection, kind: &str, id: &str, actor: &str, payload: Value) -> 
     Ok(())
 }
 
-fn get_task(db: &Connection, id: &str) -> Result<Value> {
-    let task = db
-        .query_row("SELECT * FROM task WHERE task_id = ?1", [id], row_object)
+fn get_task(db: &Connection, id: &str) -> Result<Task> {
+    let mut task = db
+        .query_row("SELECT * FROM task WHERE task_id = ?1", [id], task_row)
         .optional()?
         .ok_or_else(not_found)?;
-    task_view(db, task)
-}
-
-fn task_view(db: &Connection, mut task: Value) -> Result<Value> {
-    let columns = task.as_object_mut().expect("task row");
-    let blocked_by: Vec<String> = serde_json::from_str(
-        columns
-            .remove("blocked_by")
-            .and_then(|value| value.as_str().map(str::to_owned))
-            .as_deref()
-            .unwrap_or("[]"),
-    )
-    .map_err(|_| {
-        error(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "INTERNAL",
-            "Invalid stored task dependencies",
-        )
-    })?;
-    let write_scopes = columns
-        .remove("write_scopes")
-        .and_then(|value| serde_json::from_str::<Vec<String>>(value.as_str()?).ok())
-        .unwrap_or_default();
-    let mut ready = true;
-    for dependency in &blocked_by {
-        let lifecycle = db
-            .query_row(
-                "SELECT lifecycle FROM task WHERE task_id = ?1",
-                [dependency],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        if lifecycle.as_deref() != Some("done") {
-            ready = false;
-            break;
-        }
-    }
-    columns.insert("ready".into(), json!(ready));
-    columns.insert("revision".into(), columns["version"].clone());
-    columns.insert("blockedBy".into(), json!(blocked_by));
-    columns.insert("writeScopes".into(), json!(write_scopes));
-    columns.insert("writeScopeWarnings".into(), json!([]));
+    set_task_ready(db, &mut task)?;
     Ok(task)
 }
 
-fn assignment_row(db: &Connection, id: &str) -> Result<Value> {
+fn task_row(row: &Row<'_>) -> rusqlite::Result<Task> {
+    let version = required_unsigned(row, "version")?;
+    let dependencies_column = row.as_ref().column_index("blocked_by")?;
+    let blocked_by =
+        serde_json::from_str(&row.get::<_, String>(dependencies_column)?).map_err(|error| {
+            rusqlite::Error::FromSqlConversionFailure(
+                dependencies_column,
+                Type::Text,
+                Box::new(error),
+            )
+        })?;
+    let write_scopes =
+        serde_json::from_str(&row.get::<_, String>("write_scopes")?).unwrap_or_default();
+    Ok(Task {
+        task_id: row.get("task_id")?,
+        title: row.get("title")?,
+        brief: row.get("brief")?,
+        acceptance: row.get("acceptance")?,
+        lifecycle: stored_enum(row, "lifecycle")?,
+        owner_session: row.get("owner_session")?,
+        created_by: row.get("created_by")?,
+        request_id: row.get("request_id")?,
+        version,
+        revision: version,
+        created_at: row.get("created_at")?,
+        updated_at: row.get("updated_at")?,
+        ack_state: stored_enum(row, "ack_state")?,
+        ack_deadline_at: row.get("ack_deadline_at")?,
+        ack_at: row.get("ack_at")?,
+        lease: Lease {
+            owner: row.get("lease_owner")?,
+            expires_at: row.get("lease_until")?,
+            process_id: row.get("lease_pid")?,
+            process_start_seconds: row.get("lease_start_sec")?,
+            host: row.get("lease_host")?,
+        },
+        stale: row.get("stale")?,
+        stale_at: row.get("stale_at")?,
+        require_independent_review: row.get("require_independent_review")?,
+        blocked_by,
+        write_scopes,
+        write_scope_warnings: Vec::new(),
+        ready: true,
+    })
+}
+
+fn set_task_ready(db: &Connection, task: &mut Task) -> Result<()> {
+    for dependency in &task.blocked_by {
+        let done: bool = db.query_row(
+            "SELECT EXISTS (SELECT 1 FROM task WHERE task_id = ?1 AND lifecycle = 'done')",
+            [dependency],
+            |row| row.get(0),
+        )?;
+        if !done {
+            task.ready = false;
+            break;
+        }
+    }
+    Ok(())
+}
+
+struct AssignmentRow {
+    task_id: String,
+    device_id: String,
+    agent_id: String,
+    runtime: Runtime,
+    state: AssignmentState,
+    attempt: Option<String>,
+    evidence_id: Option<i64>,
+    review_note: Option<String>,
+}
+
+impl AssignmentRow {
+    fn read(row: &Row<'_>) -> rusqlite::Result<Self> {
+        Ok(Self {
+            task_id: row.get("task_id")?,
+            device_id: row.get("device_id")?,
+            agent_id: row.get("agent_id")?,
+            runtime: stored_enum(row, "runtime")?,
+            state: stored_enum(row, "state")?,
+            attempt: row.get("attempt")?,
+            evidence_id: row.get("evidence_id")?,
+            review_note: row.get("review_note")?,
+        })
+    }
+}
+
+fn assignment_row(db: &Connection, id: &str) -> Result<AssignmentRow> {
     db.query_row(
         "SELECT * FROM product_task_assignment WHERE task_id = ?1",
         [id],
-        row_object,
+        AssignmentRow::read,
     )
     .optional()?
     .ok_or_else(not_found)
 }
 
-fn assignment_view(db: &Connection, mut assignment: Value) -> Result<Value> {
-    let task_id = assignment["task_id"].as_str().expect("assignment task ID");
+fn assignment_view(db: &Connection, assignment: AssignmentRow) -> Result<Assignment> {
+    let task_id = &assignment.task_id;
     let child = child_parent(db, task_id)?;
     let root_task = child
         .as_ref()
@@ -246,24 +300,34 @@ fn assignment_view(db: &Connection, mut assignment: Value) -> Result<Value> {
            SELECT request_sequence FROM product_customer_plan_task WHERE task_id = ?1
          )",
             [root_task],
-            |row| row.get::<_, String>(0),
+            |row| stored_enum(row, "collaboration_mode"),
         )
         .optional()?
-        .unwrap_or_else(|| "captain".to_owned());
-    let memory = memory_refs(db, task_id)?;
-    let task = get_task(db, task_id)?;
-    let columns = assignment.as_object_mut().expect("assignment row");
-    columns.remove("attempt");
-    columns.insert("task".into(), task);
-    columns.insert("collaboration_mode".into(), json!(collaboration_mode));
-    if !memory.is_empty() {
-        columns.insert("memory_refs".into(), json!(memory));
-    }
-    if let Some(child) = child {
-        columns.insert("parent_task_id".into(), child["parent_task_id"].clone());
-        columns.insert("parent_agent_id".into(), child["parent_agent_id"].clone());
-    }
-    Ok(assignment)
+        .unwrap_or_default();
+    Ok(Assignment {
+        task: get_task(db, task_id)?,
+        memory_refs: memory_refs(db, task_id)?,
+        task_id: assignment.task_id,
+        device_id: assignment.device_id,
+        agent_id: assignment.agent_id,
+        runtime: assignment.runtime,
+        state: assignment.state,
+        evidence_id: assignment
+            .evidence_id
+            .map(u64::try_from)
+            .transpose()
+            .map_err(|_| ApiError::internal("Invalid stored assignment evidence ID"))?,
+        review_note: assignment.review_note,
+        collaboration_mode,
+        parent_task_id: child
+            .as_ref()
+            .and_then(|row| row["parent_task_id"].as_str())
+            .map(str::to_owned),
+        parent_agent_id: child
+            .as_ref()
+            .and_then(|row| row["parent_agent_id"].as_str())
+            .map(str::to_owned),
+    })
 }
 
 fn memory_refs(db: &Connection, task_id: &str) -> Result<Vec<String>> {
@@ -350,7 +414,7 @@ fn task_dependencies(db: &Connection, value: &Value) -> Result<Vec<String>> {
     Ok(result)
 }
 
-fn create_task(db: &Connection, body: &Value, request: Option<&str>, actor: &str) -> Result<Value> {
+fn create_task(db: &Connection, body: &Value, request: Option<&str>, actor: &str) -> Result<Task> {
     let title = text(&body["title"], "title", 200)?;
     let brief = optional_text(&body["brief"], "brief", 4000)?;
     let acceptance = optional_text(&body["acceptance"], "acceptance", 4000)?;
@@ -364,10 +428,10 @@ fn create_task(db: &Connection, body: &Value, request: Option<&str>, actor: &str
         .optional()?;
     if let Some(prior) = prior {
         let task = get_task(db, &prior)?;
-        if task["title"] != title
-            || task["brief"] != brief
-            || task["acceptance"] != acceptance
-            || task["blockedBy"] != json!(blocked_by)
+        if task.title != title
+            || task.brief != brief
+            || task.acceptance != acceptance
+            || task.blocked_by != blocked_by
         {
             return Err(conflict(
                 "This request ID is already used by a different task",
@@ -398,15 +462,10 @@ fn assign(
     body: &Value,
     customer: Option<&str>,
     plan: bool,
-) -> Result<Value> {
+) -> Result<Assignment> {
     let request_id = id(body, "request_id")?;
     let agent = id(body, "agent_id")?;
-    let runtime = body["runtime"].as_str().unwrap_or("manual");
-    if (!body["runtime"].is_null() && !body["runtime"].is_string())
-        || !matches!(runtime, "codex" | "opencode" | "manual")
-    {
-        return Err(invalid("runtime must be codex, opencode, or manual"));
-    }
+    let runtime = parse_runtime(&body["runtime"], Runtime::Manual)?;
     assert_no_memory(&body["memory_refs"])?;
     let lead = lead(directory, account)?;
     let device = target(directory, account, &agent)?;
@@ -425,11 +484,11 @@ fn assign(
         )
         .optional()?;
     let task = create_task(db, body, Some(&request_key), &lead)?;
-    let task_id = task["task_id"].as_str().expect("task ID");
+    let task_id = task.task_id.as_str();
     if prior.is_some() {
         let existing = assignment_row(db, task_id)?;
-        if existing["agent_id"] != agent
-            || existing["runtime"] != runtime
+        if existing.agent_id != agent
+            || existing.runtime != runtime
             || !memory_refs(db, task_id)?.is_empty()
         {
             return Err(conflict(
@@ -467,13 +526,13 @@ fn assign(
     db.execute(
         "INSERT INTO product_task_assignment(task_id, device_id, agent_id, runtime, state)
          VALUES (?1, ?2, ?3, ?4, 'assigned')",
-        params![task_id, device_id, agent, runtime],
+        params![task_id, device_id, agent, json!(runtime).as_str()],
     )?;
     if plan {
-        for dependency in task["blockedBy"].as_array().expect("task dependencies") {
+        for dependency in &task.blocked_by {
             db.execute(
                 "INSERT INTO product_task_evidence_input VALUES (?1, ?2)",
-                params![task_id, dependency.as_str()],
+                params![task_id, dependency],
             )?;
         }
     }
@@ -487,17 +546,24 @@ fn assign(
     assignment_view(db, assignment_row(db, task_id)?)
 }
 
+fn parse_runtime(value: &Value, default: Runtime) -> Result<Runtime> {
+    if value.is_null() {
+        return Ok(default);
+    }
+    Runtime::deserialize(value).map_err(|_| invalid("runtime must be codex, opencode, or manual"))
+}
+
 fn require_device_assignment(
     db: &Connection,
     directory: &Connection,
     account: &str,
     device: &str,
-    assignment: &Value,
+    assignment: &AssignmentRow,
 ) -> Result<()> {
-    if assignment["device_id"] != device {
+    if assignment.device_id != device {
         return Err(unauthorized());
     }
-    if let Some(child) = child_parent(db, assignment["task_id"].as_str().expect("task ID"))? {
+    if let Some(child) = child_parent(db, &assignment.task_id)? {
         subagents::parent_lease(
             db,
             directory,
@@ -508,13 +574,7 @@ fn require_device_assignment(
         )?;
         return Ok(());
     }
-    if !agent_on_device(
-        directory,
-        account,
-        device,
-        assignment["agent_id"].as_str().expect("agent ID"),
-        false,
-    )? {
+    if !agent_on_device(directory, account, device, &assignment.agent_id, false)? {
         return Err(unauthorized());
     }
     Ok(())
@@ -541,22 +601,25 @@ fn require_assignment(
     device: &str,
     body: &Value,
     attempt: bool,
-) -> Result<(String, Value, Value)> {
+) -> Result<(String, AssignmentRow, Task)> {
     let task_id = id(body, "task_id")?;
     let assignment = assignment_row(db, &task_id)?;
     require_device_assignment(db, directory, account, device, &assignment)?;
-    if attempt && (assignment["attempt"].is_null() || assignment["attempt"] != body["attempt"]) {
+    if attempt
+        && (assignment.attempt.is_none()
+            || assignment.attempt.as_deref() != body["attempt"].as_str())
+    {
         return Err(conflict("This execution attempt is no longer current"));
     }
     let task = get_task(db, &task_id)?;
     Ok((task_id, assignment, task))
 }
 
-fn lease_current(assignment: &Value, task: &Value) -> bool {
-    assignment["state"] == "running"
-        && task["lifecycle"] == "working"
-        && task["lease_owner"] == assignment["agent_id"]
-        && task["lease_until"].as_i64().unwrap_or(0) > now()
+fn lease_current(assignment: &AssignmentRow, task: &Task) -> bool {
+    assignment.state == AssignmentState::Running
+        && task.lifecycle == TaskLifecycle::Working
+        && task.lease.owner.as_deref() == Some(assignment.agent_id.as_str())
+        && task.lease.expires_at.unwrap_or(0) > now()
 }
 
 fn list_worker(
@@ -565,16 +628,15 @@ fn list_worker(
     account: &str,
     device: &str,
 ) -> Result<Value> {
-    let assignments = rows(
-        db,
+    let mut statement = db.prepare(
         "SELECT a.* FROM product_task_assignment a JOIN task t ON t.task_id = a.task_id
          WHERE a.device_id = ?1 AND a.state IN ('assigned', 'running')
            AND t.lifecycle NOT IN ('done', 'canceled')
          ORDER BY t.created_at, a.task_id",
-        [device],
     )?;
     let mut available = Vec::new();
-    for row in assignments {
+    for row in statement.query_map([device], AssignmentRow::read)? {
+        let row = row?;
         match require_device_assignment(db, directory, account, device, &row) {
             Ok(()) => (),
             Err(error)
@@ -588,12 +650,12 @@ fn list_worker(
             Err(error) => return Err(error),
         }
         let assignment = assignment_view(db, row)?;
-        let task = &assignment["task"];
-        if task["ready"] == true
-            && task["lifecycle"] != "blocked"
-            && (task["lease_until"].as_i64().unwrap_or(0) <= now()
-                || (assignment["state"] == "assigned"
-                    && task["lease_owner"] == assignment["agent_id"]))
+        let task = &assignment.task;
+        if task.ready
+            && task.lifecycle != TaskLifecycle::Blocked
+            && (task.lease.expires_at.unwrap_or(0) <= now()
+                || (assignment.state == AssignmentState::Assigned
+                    && task.lease.owner.as_deref() == Some(assignment.agent_id.as_str())))
         {
             available.push(assignment);
         }
@@ -610,21 +672,24 @@ fn claim(
 ) -> Result<Value> {
     let (task_id, assignment, task) =
         require_assignment(db, directory, account, device, body, false)?;
-    if matches!(assignment["state"].as_str(), Some("review" | "accepted"))
-        || matches!(task["lifecycle"].as_str(), Some("done" | "canceled"))
-        || (task["lease_until"].as_i64().unwrap_or(0) > now()
-            && (assignment["state"] == "running" || task["lease_owner"] != assignment["agent_id"]))
+    if matches!(
+        assignment.state,
+        AssignmentState::Review | AssignmentState::Accepted
+    ) || task.lifecycle.is_terminal()
+        || (task.lease.expires_at.unwrap_or(0) > now()
+            && (assignment.state == AssignmentState::Running
+                || task.lease.owner.as_deref() != Some(assignment.agent_id.as_str())))
     {
         return Err(conflict("This assignment is already claimed or closed"));
     }
-    if task["ready"] != true {
+    if !task.ready {
         return Err(error(
             StatusCode::CONFLICT,
             "BLOCKED_BY_DEPS",
             "This assignment has unfinished task dependencies",
         ));
     }
-    if task["lifecycle"] == "blocked" {
+    if task.lifecycle == TaskLifecycle::Blocked {
         return Err(error(
             StatusCode::CONFLICT,
             "TASK_NOT_READY",
@@ -636,23 +701,25 @@ fn claim(
     for dependency in statement.query_map([&task_id], |row| row.get::<_, String>(0))? {
         let dependency = dependency?;
         let detail = details(db, &dependency)?;
-        let content = detail["evidence"]["content"]
-            .as_str()
-            .filter(|_| detail["assignment"]["state"] == "accepted")
+        let content = detail
+            .evidence
+            .as_ref()
+            .and_then(|evidence| evidence.content.as_deref())
+            .filter(|_| detail.assignment.state == AssignmentState::Accepted)
             .ok_or_else(|| conflict("A planned dependency is missing accepted evidence"))?;
         let excerpt: String = content.chars().take(4000).collect();
-        dependencies.push(json!({"task_id": dependency, "title": detail["assignment"]["task"]["title"], "truncated": excerpt.len() < content.len(), "content": excerpt}));
+        dependencies.push(json!({"task_id": dependency, "title": detail.assignment.task.title, "truncated": excerpt.len() < content.len(), "content": excerpt}));
     }
-    if assignment["state"] == "running" {
+    if assignment.state == AssignmentState::Running {
         close_children(
             db,
             &task_id,
-            assignment["agent_id"].as_str().expect("agent ID"),
+            &assignment.agent_id,
             "Parent execution was reclaimed",
         )?;
     }
     let attempt = Uuid::new_v4().to_string();
-    let agent = assignment["agent_id"].as_str().expect("agent ID");
+    let agent = &assignment.agent_id;
     let time = now();
     db.execute(
         "UPDATE task SET lifecycle = 'working', owner_session = ?2, lease_owner = ?2, lease_until = ?3,
@@ -702,7 +769,7 @@ fn renew(
         db,
         "lease.renewed",
         &task_id,
-        assignment["agent_id"].as_str().expect("agent ID"),
+        &assignment.agent_id,
         json!({"lease_until": time + LEASE_MS}),
     )?;
     Ok(json!({"lease_ms": LEASE_MS}))
@@ -717,15 +784,14 @@ fn submit(
 ) -> Result<Value> {
     let (task_id, assignment, task) =
         require_assignment(db, directory, account, device, body, true)?;
-    if task["lifecycle"] == "canceled" {
+    if task.lifecycle == TaskLifecycle::Canceled {
         return Err(conflict("This assignment was canceled"));
     }
     let content = text(&body["evidence"], "evidence", MAX_EVIDENCE_BYTES)?;
-    let outcome = body["outcome"].as_str().unwrap_or_default();
-    if content.len() > MAX_EVIDENCE_BYTES || !matches!(outcome, "pass" | "fail" | "unknown") {
-        return Err(invalid(
-            "Evidence is too large or the outcome is unsupported",
-        ));
+    let invalid_evidence = || invalid("Evidence is too large or the outcome is unsupported");
+    let outcome = EvidenceOutcome::deserialize(&body["outcome"]).map_err(|_| invalid_evidence())?;
+    if content.len() > MAX_EVIDENCE_BYTES {
+        return Err(invalid_evidence());
     }
     let note = if body["note"].is_null() {
         "Device execution evidence".to_owned()
@@ -733,13 +799,17 @@ fn submit(
         text(&body["note"], "note", 2000)?
     };
     let hash = format!("{:x}", Sha256::digest(content.as_bytes()));
-    if matches!(assignment["state"].as_str(), Some("review" | "accepted")) {
+    if matches!(
+        assignment.state,
+        AssignmentState::Review | AssignmentState::Accepted
+    ) {
         let detail = details(db, &task_id)?;
-        let evidence = &detail["evidence"];
-        if evidence["ref_sha256"] != hash
-            || evidence["outcome"] != outcome
-            || evidence["note"] != note
-        {
+        if !detail.evidence.is_some_and(|detail| {
+            let evidence = detail.evidence;
+            evidence.ref_sha256.as_deref() == Some(hash.as_str())
+                && evidence.outcome == outcome
+                && evidence.note == note
+        }) {
             return Err(conflict(
                 "This execution attempt already submitted different evidence",
             ));
@@ -760,7 +830,7 @@ fn submit(
             "Review or cancel outstanding subagent tasks before submitting",
         ));
     }
-    let actor = assignment["agent_id"].as_str().expect("agent ID");
+    let actor = &assignment.agent_id;
     let time = now();
     db.execute(
         "INSERT OR IGNORE INTO blob (sha256, size, bytes, created_at) VALUES (?1, ?2, ?3, ?4)",
@@ -769,7 +839,7 @@ fn submit(
     db.execute(
         "INSERT INTO evidence(task_id, actor, executed, outcome, admissible, note, evidence_ref, ref_sha256, ref_size, created_at)
          VALUES (?1, ?2, 1, ?3, 1, ?4, ?5, ?6, ?7, ?8)",
-        params![task_id, actor, outcome, note, format!("blob://sha256:{hash}"), hash, content.len() as i64, time],
+        params![task_id, actor, json!(outcome).as_str(), note, format!("blob://sha256:{hash}"), hash, content.len() as i64, time],
     )?;
     let evidence_id = db.last_insert_rowid();
     db.execute(
@@ -786,35 +856,64 @@ fn submit(
     Ok(json!({"assignment": assignment_view(db, assignment_row(db, &task_id)?)?}))
 }
 
-fn details(db: &Connection, task_id: &str) -> Result<Value> {
+fn evidence_row(row: &Row<'_>) -> rusqlite::Result<Evidence> {
+    Ok(Evidence {
+        evidence_id: required_unsigned(row, "evidence_id")?,
+        task_id: row.get("task_id")?,
+        actor: row.get("actor")?,
+        executed: row.get("executed")?,
+        outcome: stored_enum(row, "outcome")?,
+        admissible: row.get("admissible")?,
+        reasons: row.get("reasons")?,
+        note: row.get("note")?,
+        evidence_ref: row.get("evidence_ref")?,
+        ref_sha256: row.get("ref_sha256")?,
+        ref_size: unsigned(row, "ref_size")?,
+        created_at: row.get("created_at")?,
+        verified_by: row.get("verified_by")?,
+        verified_at: row.get("verified_at")?,
+        acceptance_ref: row.get("acceptance_ref")?,
+        verification_method: stored_enum(row, "verification_method")?,
+    })
+}
+
+fn details(db: &Connection, task_id: &str) -> Result<AssignmentDetail> {
     let assignment = assignment_row(db, task_id)?;
-    let evidence_id = assignment["evidence_id"].as_i64();
-    let evidence = if let Some(evidence_id) = evidence_id {
+    let evidence = if let Some(evidence_id) = assignment.evidence_id {
         db.query_row(
             "SELECT e.*, CAST(b.bytes AS TEXT) AS content FROM evidence e
              LEFT JOIN blob b ON b.sha256 = e.ref_sha256 WHERE e.evidence_id = ?1 AND e.task_id = ?2",
-            params![evidence_id, task_id], row_object,
+            params![evidence_id, task_id], |row| Ok(EvidenceDetail {
+                evidence: evidence_row(row)?,
+                content: row.get("content")?,
+            }),
         ).optional()?
     } else {
         None
     };
-    Ok(json!({"assignment": assignment_view(db, assignment)?, "evidence": evidence}))
+    Ok(AssignmentDetail {
+        assignment: assignment_view(db, assignment)?,
+        evidence,
+    })
 }
 
 fn review(db: &Connection, task_id: &str, body: &Value, reviewer: &str) -> Result<Value> {
     let assignment = assignment_row(db, task_id)?;
-    let decision = body["decision"].as_str().unwrap_or_default();
-    if !matches!(decision, "accept" | "return") {
-        return Err(invalid("decision must be accept or return"));
-    }
+    let decision = ReviewDecision::deserialize(&body["decision"])
+        .map_err(|_| invalid("decision must be accept or return"))?;
     let evidence_id = body["evidence_id"].as_i64();
-    let evidence_matches =
-        evidence_id.is_some() && evidence_id == assignment["evidence_id"].as_i64();
-    if evidence_matches && decision == "accept" && assignment["state"] == "accepted" {
+    let evidence_matches = evidence_id.is_some() && evidence_id == assignment.evidence_id;
+    if evidence_matches
+        && decision == ReviewDecision::Accept
+        && assignment.state == AssignmentState::Accepted
+    {
         return Ok(json!({"assignment": assignment_view(db, assignment)?}));
     }
     let task = get_task(db, task_id)?;
-    if !evidence_matches || assignment["state"] != "review" || task["lifecycle"] == "canceled" {
+    if !evidence_matches
+        || assignment.state != AssignmentState::Review
+        || task.lifecycle == TaskLifecycle::Canceled
+    {
         return Err(conflict("Evidence has changed or is not ready"));
     }
     let note = if body["note"].is_null() {
@@ -822,7 +921,7 @@ fn review(db: &Connection, task_id: &str, body: &Value, reviewer: &str) -> Resul
     } else {
         Some(text(&body["note"], "note", 2000)?)
     };
-    if decision == "return" {
+    if decision == ReviewDecision::Return {
         db.execute("UPDATE product_task_assignment SET state = 'assigned', attempt = NULL, review_note = ?2 WHERE task_id = ?1",
             params![task_id, note])?;
         event(
@@ -835,17 +934,22 @@ fn review(db: &Connection, task_id: &str, body: &Value, reviewer: &str) -> Resul
     } else {
         let current = db.query_row(
             "SELECT * FROM evidence WHERE task_id = ?1 AND admissible = 1 ORDER BY evidence_id DESC LIMIT 1",
-            [task_id], row_object,
+            [task_id], evidence_row,
         ).optional()?;
         let allowed = current.is_some_and(|evidence| {
-            evidence["evidence_id"].as_i64() == evidence_id
-                && evidence["outcome"] == "pass"
-                && (task["require_independent_review"] != 1
-                    || evidence["verified_by"].as_str().is_some_and(|verifier| {
-                        !verifier.trim().is_empty() && evidence["actor"] != verifier.trim()
+            i64::try_from(evidence.evidence_id).ok() == evidence_id
+                && evidence.outcome == EvidenceOutcome::Pass
+                && (task.require_independent_review != 1
+                    || evidence.verified_by.as_deref().is_some_and(|verifier| {
+                        !verifier.trim().is_empty() && evidence.actor != verifier.trim()
                     }))
         });
-        if !allowed || !matches!(task["lifecycle"].as_str(), Some("claimed" | "working")) {
+        if !allowed
+            || !matches!(
+                task.lifecycle,
+                TaskLifecycle::Claimed | TaskLifecycle::Working
+            )
+        {
             return Err(error(
                 StatusCode::CONFLICT,
                 "GATE_REJECTED",
@@ -917,48 +1021,46 @@ impl Workflow {
         })
     }
 
-    pub(crate) fn roster(&self, mut roster: Value, include_temporary: bool) -> Result<Value> {
+    pub(crate) fn roster(&self, mut roster: Roster, include_temporary: bool) -> Result<Roster> {
         let board = self
             .board
             .lock()
             .map_err(|_| ApiError::internal("Task database lock poisoned"))?;
-        let online: HashMap<String, bool> = roster["devices"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|device| {
-                Some((
-                    device["device_id"].as_str()?.to_owned(),
-                    device["presence"] == "online",
-                ))
+        let online: HashMap<&str, bool> = roster
+            .devices
+            .iter()
+            .map(|device| {
+                (
+                    device.device_id.as_str(),
+                    device.presence == DevicePresence::Online,
+                )
             })
             .collect();
-        let Some(agents) = roster["agents"].as_array_mut() else {
-            return Ok(roster);
-        };
+        let agents = &mut roster.agents;
         let current = now();
         let active = rows(&board, "SELECT a.agent_id, a.device_id, a.task_id
             FROM product_task_assignment a JOIN task t ON t.task_id = a.task_id
             WHERE a.state = 'running' AND t.lifecycle = 'working' AND t.lease_until > ?1 AND t.lease_owner = a.agent_id
             ORDER BY t.created_at, a.task_id", [current])?;
         for agent in agents.iter_mut() {
-            let is_online = agent["device_id"]
-                .as_str()
+            let is_online = agent
+                .device_id
+                .as_deref()
                 .is_some_and(|id| online.get(id) == Some(&true));
             let mut tasks = active.iter().filter(|task| {
                 is_online
-                    && task["agent_id"] == agent["agent_id"]
-                    && task["device_id"] == agent["device_id"]
+                    && task["agent_id"] == agent.agent_id
+                    && task["device_id"].as_str() == agent.device_id.as_deref()
             });
             let chosen = tasks
                 .clone()
-                .find(|task| task["task_id"] == agent["current_task_id"])
+                .find(|task| task["task_id"].as_str() == agent.current_task_id.as_deref())
                 .or_else(|| tasks.next());
             if let Some(task) = chosen {
-                agent["status"] = json!("working");
-                agent["current_task_id"] = task["task_id"].clone();
-            } else if agent["status"] == "working"
-                && let Some(task_id) = agent["current_task_id"].as_str()
+                agent.status = AgentStatus::Working;
+                agent.current_task_id = task["task_id"].as_str().map(str::to_owned);
+            } else if agent.status == AgentStatus::Working
+                && let Some(task_id) = agent.current_task_id.as_deref()
             {
                 let owned: bool = board.query_row(
                     "SELECT EXISTS (SELECT 1 FROM product_task_assignment WHERE task_id = ?1)",
@@ -966,8 +1068,8 @@ impl Workflow {
                     |row| row.get(0),
                 )?;
                 if owned {
-                    agent["status"] = json!("idle");
-                    agent["current_task_id"] = Value::Null;
+                    agent.status = AgentStatus::Idle;
+                    agent.current_task_id = None;
                 }
             }
         }
@@ -990,30 +1092,38 @@ impl Workflow {
                 let parent_id = child["parent_task_id"].as_str().expect("parent task ID");
                 let parent = assignment_row(&board, parent_id)?;
                 let member = agents.iter().any(|agent| {
-                    agent["role"] == "member"
-                        && agent["agent_id"] == child["parent_agent_id"]
-                        && agent["device_id"] == child["device_id"]
+                    agent.role == AgentRole::Member
+                        && child["parent_agent_id"] == agent.agent_id
+                        && child["device_id"].as_str() == agent.device_id.as_deref()
                 });
                 if !member
-                    || parent["attempt"] != child["parent_attempt"]
+                    || parent.attempt.as_deref() != child["parent_attempt"].as_str()
                     || !lease_current(&parent, &get_task(&board, parent_id)?)
                 {
                     continue;
                 }
                 let status = if !is_online {
-                    "offline"
+                    AgentStatus::Offline
                 } else if child["state"] == "review" {
-                    "waiting"
+                    AgentStatus::Waiting
                 } else if child["state"] == "running"
                     && child["lease_until"].as_i64().unwrap_or(0) > current
                 {
-                    "working"
+                    AgentStatus::Working
                 } else {
-                    "idle"
+                    AgentStatus::Idle
                 };
-                agents.push(json!({"agent_id": child["agent_id"], "name": child["name"], "role": "subagent",
-                    "parent_agent_id": child["parent_agent_id"], "device_id": child["device_id"], "status": status,
-                    "current_task_id": child["task_id"], "parent_task_id": child["parent_task_id"], "temporary": true}));
+                agents.push(RosterAgent {
+                    agent_id: child["agent_id"].as_str().expect("subagent ID").to_owned(),
+                    name: child["name"].as_str().expect("subagent name").to_owned(),
+                    role: AgentRole::Subagent,
+                    parent_agent_id: child["parent_agent_id"].as_str().map(str::to_owned),
+                    device_id: child["device_id"].as_str().map(str::to_owned),
+                    status,
+                    current_task_id: child["task_id"].as_str().map(str::to_owned),
+                    parent_task_id: Some(parent_id.to_owned()),
+                    temporary: true,
+                });
             }
         }
         Ok(roster)
@@ -1066,14 +1176,21 @@ impl Workflow {
                 "/team/requests" => customer::list(&board, account, query, true),
                 "/team/requests/detail" => customer::detail(&board, account, query, true),
                 "/team/requests/queue" => customer::queue(&board, account, query),
-                "/team/tasks/detail" => details(&board, &query_id(query, "task_id")?),
+                "/team/tasks/detail" => Ok(json!(details(&board, &query_id(query, "task_id")?)?)),
                 "/worker/tasks" => {
                     list_worker(&board, &directory, account, require_device(device)?)
                 }
                 "/task/list" => list_tasks(&board, query),
                 "/task/get" => Ok(json!({"task": get_task(&board, &query_id(query, "taskId")?)?})),
-                "/task/evidence" => Ok(json!({"evidence": rows(&board, "SELECT * FROM evidence
-                    WHERE task_id = ?1 ORDER BY evidence_id", [query_id(query, "taskId")?])?})),
+                "/task/evidence" => {
+                    let mut statement = board.prepare(
+                        "SELECT * FROM evidence WHERE task_id = ?1 ORDER BY evidence_id",
+                    )?;
+                    let evidence = statement
+                        .query_map([query_id(query, "taskId")?], evidence_row)?
+                        .collect::<rusqlite::Result<Vec<_>>>()?;
+                    Ok(json!({"evidence": evidence}))
+                }
                 _ => Err(no_route(method, path)),
             };
         }
@@ -1168,20 +1285,25 @@ fn list_tasks(db: &Connection, query: &HashMap<String, String>) -> Result<Value>
         .map_err(|_| invalid("limit must be an integer"))?
         .unwrap_or(20)
         .clamp(1, 100);
-    let tasks = rows(
-        db,
+    let mut statement = db.prepare(
         "SELECT * FROM task
         WHERE (?1 IS NULL OR lifecycle = ?1) AND (?2 IS NULL OR owner_session = ?2)
         ORDER BY updated_at DESC, task_id LIMIT ?3",
-        params![
-            query.get("lifecycle").filter(|value| !value.is_empty()),
-            query.get("ownerSession").filter(|value| !value.is_empty()),
-            limit
-        ],
     )?;
-    Ok(
-        json!({"tasks": tasks.into_iter().map(|task| task_view(db, task)).collect::<Result<Vec<_>>>()?}),
-    )
+    let mut tasks = statement
+        .query_map(
+            params![
+                query.get("lifecycle").filter(|value| !value.is_empty()),
+                query.get("ownerSession").filter(|value| !value.is_empty()),
+                limit
+            ],
+            task_row,
+        )?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for task in &mut tasks {
+        set_task_ready(db, task)?;
+    }
+    Ok(json!({"tasks": tasks}))
 }
 
 fn reassign(db: &Connection, directory: &Connection, account: &str, body: &Value) -> Result<Value> {
@@ -1196,14 +1318,17 @@ fn reassign(db: &Connection, directory: &Connection, account: &str, body: &Value
     if child_parent(db, &task_id)?.is_some() {
         return Err(conflict("A subagent task belongs to its creating member"));
     }
-    if matches!(task["lifecycle"].as_str(), Some("done" | "canceled"))
-        || matches!(assignment["state"].as_str(), Some("accepted" | "review"))
+    if task.lifecycle.is_terminal()
+        || matches!(
+            assignment.state,
+            AssignmentState::Accepted | AssignmentState::Review
+        )
     {
         return Err(conflict("Only a task awaiting execution can be reassigned"));
     }
-    if assignment["state"] == "assigned"
-        && assignment["agent_id"] == agent
-        && assignment["device_id"] == device
+    if assignment.state == AssignmentState::Assigned
+        && assignment.agent_id == agent
+        && assignment.device_id == device
     {
         if body.get("memory_refs").is_some() && !memory_refs(db, &task_id)?.is_empty() {
             return Err(conflict(
@@ -1212,7 +1337,7 @@ fn reassign(db: &Connection, directory: &Connection, account: &str, body: &Value
         }
         return Ok(json!({"assignment": assignment_view(db, assignment)?}));
     }
-    if task["lease_until"].as_i64().unwrap_or(0) > now() {
+    if task.lease.expires_at.unwrap_or(0) > now() {
         return Err(conflict("The previous execution lease is still active"));
     }
     close_children(db, &task_id, &lead, "Parent task was reassigned")?;
@@ -1232,7 +1357,7 @@ fn reassign(db: &Connection, directory: &Connection, account: &str, body: &Value
         &task_id,
         &lead,
         json!({
-            "previous_agent_id": assignment["agent_id"], "previous_device_id": assignment["device_id"],
+            "previous_agent_id": assignment.agent_id, "previous_device_id": assignment.device_id,
             "agent_id": agent, "device_id": device,
         }),
     )?;
