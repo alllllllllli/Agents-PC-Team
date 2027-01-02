@@ -97,4 +97,4 @@ A result submitted for review includes structured evidence records. Evidence may
 
 ## Events
 
-The task audit log stores a monotonically increasing `seq`, a `kind`, an optional `task_id` and `actor`, a JSON-encoded string `payload`, and a `created_at` timestamp in Unix milliseconds. Consumers can use `seq` as a cursor. Both coordination runtimes persist task events. The Bun runtime exposes recent events through `GET /events`.
+The task audit log stores a monotonically increasing `seq`, a `kind`, a nullable `task_id` and `actor`, a `payload`, and a `created_at` timestamp in Unix milliseconds. Both coordination runtimes persist task events with the payload encoded as JSON text. Bun returns the decoded payload through `GET /events` and preserves the text in inbox records. Consumers can use `seq` as a cursor.

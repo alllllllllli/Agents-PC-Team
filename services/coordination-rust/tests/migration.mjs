@@ -118,6 +118,7 @@ try {
   await startNode(original);
   const customer = await pair('Customer test device', 'android');
   const worker = await pair('Worker test device', 'windows');
+  const secondWorker = await pair('Second test worker', 'windows');
   const revoked = await pair('Revoked test device', 'windows');
   const customerHeaders = { 'x-team-device-token': customer.token };
   const workerHeaders = { 'x-team-device-token': worker.token };
@@ -126,6 +127,10 @@ try {
   await request('/team/agents/upsert', { body: { agent_id: 'lead', name: 'Lead', role: 'lead' } });
   await request('/team/agents/upsert', { body: {
     agent_id: 'worker', name: 'Worker', role: 'member', parent_agent_id: 'lead', device_id: worker.device_id,
+  } });
+  await request('/team/agents/upsert', { body: {
+    agent_id: 'second-worker', name: 'Second worker', role: 'member', parent_agent_id: 'lead',
+    device_id: secondWorker.device_id,
   } });
   await request('/session-index/sync', { headers: workerHeaders, body: {
     batch_id: 'node-before-migration', device_sequence: 1, sessions: [{
@@ -161,6 +166,23 @@ try {
   const detail = `/team/tasks/detail?${new URLSearchParams({ task_id: finished.task_id })}`;
   const customerDetail = '/customer/requests/detail?request_id=completed';
   const previousReply = await request(customerDetail, { headers: customerHeaders });
+  await request('/customer/requests', { headers: customerHeaders, body: {
+    request_id: 'existing-plan', message: 'Calculate and verify the result.', collaboration_mode: 'swarm',
+  } });
+  const plan = {
+    customer_request_id: 'existing-plan',
+    tasks: [
+      { id: 'calculate', agent_id: 'worker', expected_device_id: worker.device_id, depends_on: [] },
+      {
+        id: 'verify', agent_id: 'second-worker', expected_device_id: secondWorker.device_id,
+        depends_on: ['calculate'],
+      },
+    ].map((item) => ({
+      ...item, runtime: 'codex', title: item.id, brief: 'Calculate and verify 8 times 9.',
+      acceptance: 'Evidence contains 72.',
+    })),
+  };
+  const planned = (await request('/team/requests/plan', { body: plan })).request;
   const running = await assign('running');
   await node.close();
   node = undefined;
@@ -210,6 +232,11 @@ try {
   await request('/devices/heartbeat', { headers: revokedHeaders, body: {}, status: 401 });
   assert.deepEqual(await request(indexesRoute, { headers: customerHeaders }), oldIndexes);
   assert.deepEqual(await request(customerDetail, { headers: customerHeaders }), previousReply);
+  const replayedPlan = (await request('/team/requests/plan', { body: plan })).request;
+  assert.deepEqual(replayedPlan.task_ids, planned.task_ids);
+  assert.equal(replayedPlan.collaboration_mode, 'swarm');
+  const dependentTask = await request(`/team/tasks/detail?${new URLSearchParams({ task_id: planned.task_ids[1] })}`);
+  assert.deepEqual(dependentTask.assignment.task.blockedBy, [planned.task_ids[0]]);
   const migratedDetail = await request(detail);
   assert.equal(migratedDetail.assignment.state, 'accepted');
   assert.equal(migratedDetail.evidence.content, evidence);
@@ -226,7 +253,7 @@ try {
   const previousTask = await request(`/team/tasks/detail?${new URLSearchParams({ task_id: running.task_id })}`);
   assert.equal(previousTask.assignment.state, 'running');
   assert.equal(previousTask.evidence, null);
-  console.log('Node to Rust migration and rollback passed: pairing, revocation, sessions, reply, evidence and active lease.');
+  console.log('Node to Rust migration and rollback passed: pairing, revocation, sessions, plan replay, reply, evidence and active lease.');
 } finally {
   await stopRust();
   await node?.close();
