@@ -130,14 +130,17 @@ pub struct EvidenceDetail {
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-pub struct Event {
+pub struct Event<Payload = serde_json::Value> {
     pub seq: u64,
     pub kind: String,
     pub task_id: Option<String>,
     pub actor: Option<String>,
-    pub payload: String,
+    pub payload: Payload,
     pub created_at: Milliseconds,
 }
+
+/// The legacy inbox returns the stored JSON text instead of a parsed value.
+pub type InboxEvent = Event<String>;
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]

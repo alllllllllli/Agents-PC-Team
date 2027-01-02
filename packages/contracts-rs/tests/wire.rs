@@ -1,5 +1,6 @@
 use agents_pc_team_contracts::{
-    AssignmentDetail, CollaborationMode, EvidenceOutcome, Roster, TaskLifecycle, VerificationMethod,
+    AssignmentDetail, CollaborationMode, Event, EvidenceOutcome, InboxEvent, Roster, TaskLifecycle,
+    VerificationMethod,
 };
 use serde_json::json;
 
@@ -119,4 +120,26 @@ fn fixed_and_temporary_roster_members_preserve_optional_fields() {
     assert!(!roster.agents[0].temporary);
     assert!(roster.agents[1].temporary);
     assert_eq!(serde_json::to_value(roster).unwrap(), payload);
+}
+
+#[test]
+fn events_preserve_the_payload_representation_of_each_endpoint() {
+    let mut payload = json!({
+        "seq": 4,
+        "kind": "task.dispatch",
+        "task_id": "task-current",
+        "actor": null,
+        "payload": {"device_id": "desktop"},
+        "created_at": 1800
+    });
+    let event: Event = serde_json::from_value(payload.clone()).unwrap();
+    assert_eq!(event.payload["device_id"], "desktop");
+    assert_eq!(serde_json::to_value(event).unwrap(), payload);
+    assert!(serde_json::from_value::<InboxEvent>(payload.clone()).is_err());
+
+    let payload_text = payload["payload"].to_string();
+    payload["payload"] = json!(payload_text);
+    let event: InboxEvent = serde_json::from_value(payload.clone()).unwrap();
+    assert_eq!(event.payload, payload_text);
+    assert_eq!(serde_json::to_value(event).unwrap(), payload);
 }
