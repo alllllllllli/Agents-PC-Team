@@ -2,7 +2,7 @@
 
 Agents-PC Team is a multi-device agent team system. A customer-facing AI receives requests and relays them to a lead agent. The lead agent plans work, delegates it to fixed team members, coordinates temporary subagents, and verifies the results. A shared team view shows ownership, device, current task, and status.
 
-The [Windows Tauri preview](apps/client-tauri/README.md) provides customer chat, team status, and local session discovery. The [Qt client](#build-the-windows-qt-client) also provides lead and multi-task plan administration. The [Android client](apps/client-eta/docs/AGENTS_PC_TEAM.md) builds on Eta with Kotlin, Jetpack Compose, and Miuix. Open **Settings → Agents-PC Team** in Eta to access the team workspace.
+The [Windows Tauri preview](apps/client-tauri/README.md) provides customer chat, team administration, multi-task planning, and local session discovery. The [Qt client](#build-the-windows-qt-client) remains a compatibility client. The [Android client](apps/client-eta/docs/AGENTS_PC_TEAM.md) builds on Eta with Kotlin, Jetpack Compose, and Miuix. Open **Settings → Agents-PC Team** in Eta to access the team workspace.
 
 Download the latest [preview packages](https://github.com/alllllllllli/Agents-PC-Team/releases) and use the [quick start](docs/quick-start.md) to pair your devices and run a task. The [contribution guide](CONTRIBUTING.md) covers verification and Git checkpoints.
 
@@ -40,12 +40,12 @@ flowchart LR
 
 ```text
 apps/
-  client/              Qt client with an HTML interface
-  client-eta/          Eta-based Android client
-  client-tauri/        Windows Tauri desktop preview
+  client/              Qt/C++ compatibility client with bundled HTML
+  client-eta/          Eta Android client with Kotlin and Compose
+  client-tauri/        Windows desktop client with Tauri, React, and Rust
 services/
-  coordination/        Task dispatch, handoff, leases, and acceptance
-  coordination-rust/   Standalone coordination preview
+  coordination/        JavaScript coordination service (Bun by default)
+  coordination-rust/   Standalone Rust coordination preview with SQLite
   worker-control/      Device worker for assigned Codex and OpenCode tasks
   connectivity/        Sakura FRP administration and HTTPS endpoint probe
 packages/
@@ -67,7 +67,7 @@ Agents-PC Team's original modules are available under the [MIT License](LICENSE)
 - [Emil Kowalski's UI skills](https://github.com/emilkowalski/skills) informed the workspace appearance and interaction design.
 - [Eta](https://github.com/Mangi-11/Eta) by Mangi-11 and the Eta contributors provides the Android app, agent runtime, and native UI. This client is based on Eta v4.0.5 (`4142c5f`).
 - [Microsoft Research Freehand](https://github.com/microsoft/FreeHand) informed the minimal design of the built-in setup assistant.
-- The Windows client uses [Qt](https://www.qt.io/) and [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/). The Windows ZIP carries their notices under `licenses/`. The earlier Qt Android APK used [Android WebView](https://developer.android.com/reference/android/webkit/WebView) and [OpenSSL](https://openssl-library.org/) and carried the Qt and OpenSSL notices under `assets/licenses/`.
+- The Qt compatibility client uses [Qt](https://www.qt.io/) and [Microsoft Edge WebView2](https://learn.microsoft.com/microsoft-edge/webview2/). The Windows ZIP carries their notices under `licenses/`. The earlier Qt Android APK used [Android WebView](https://developer.android.com/reference/android/webkit/WebView) and [OpenSSL](https://openssl-library.org/) and carried the Qt and OpenSSL notices under `assets/licenses/`.
 - The project integrates [OpenViking](https://github.com/volcengine/OpenViking) for shared memory and [Sakura FRP](https://www.natfrp.com/) for remote connectivity.
 
 See the [source inventory](docs/source-inventory.md) for upstream revisions and the [Qt](licenses/Qt/NOTICE.md) and [OpenSSL](licenses/OpenSSL/NOTICE.md) notices for their license and source details.

@@ -6,7 +6,7 @@
 
 On Windows, extract the complete coordination preview ZIP and double-click `start-coordination-preview.cmd`. It starts the service at `http://127.0.0.1:13091` and prints a new owner key on every launch. Keep that window open while you use the service. The launcher uses `F:\Agents-PC-Team-rust-preview` for packages extracted to `F:` and `%LOCALAPPDATA%\Agents-PC-Team-rust-preview` elsewhere. Set `AGENTS_PC_TEAM_DATA_DIR` to use a different location. The packaged executable runs without Node.js or a Rust SDK.
 
-To make the preview ZIP, run `tools/package-windows.ps1 -IncludeCoordinationPreview` with the [Windows build prerequisites](../../README.md#build-the-c-client) and Rust in an x64 MSVC developer terminal. Set `AGENTS_PC_TEAM_QT_ROOT` or supply `-QtRoot`. Add `-CargoOffline` if Cargo has cached the locked dependencies.
+To make the preview ZIP, run `tools/package-windows.ps1 -IncludeCoordinationPreview` with the [Windows build prerequisites](../../README.md#build-the-windows-qt-client) and Rust in an x64 MSVC developer terminal. Set `AGENTS_PC_TEAM_QT_ROOT` or supply `-QtRoot`. Add `-CargoOffline` if Cargo has cached the locked dependencies.
 
 For a source-only build, use an x64 MSVC developer terminal on Windows or a C toolchain on Linux.
 
@@ -27,7 +27,7 @@ In a separate client profile, connect to `http://127.0.0.1:13091` and use the ow
 
 ## Advertise the local HTTPS proxy
 
-When the same HTTPS proxy serves both the public origin and the local network, set `AGENTS_PC_TEAM_LAN_ADDRESSES` to its comma-separated private IP addresses and `AGENTS_PC_TEAM_LAN_PORT` to its HTTPS port. The Qt client first authenticates at the public origin, then checks whether an advertised address is on its local network. The local proxy must present a certificate trusted by the device for the configured public hostname. Both routes must forward to the same running Rust process so the instance identifiers match.
+When the same HTTPS proxy serves both the public origin and the local network, set `AGENTS_PC_TEAM_LAN_ADDRESSES` to its comma-separated private IP addresses and `AGENTS_PC_TEAM_LAN_PORT` to its HTTPS port. Tauri and Eta first authenticate at the configured origin, then check whether an advertised address is on an active local subnet. The local proxy must present a certificate trusted by the device for the configured public hostname. Both routes must forward to the same running Rust process so the instance identifiers match.
 
 ## Import a stopped Node backup
 

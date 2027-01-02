@@ -31,7 +31,7 @@ In the Windows clients, open **客服 → 配置助手** for the built-in setup 
 
 ## Run a member and complete a request
 
-1. Create a lead in the Qt client's **团队** page using **添加团队成员…**. Pair the device-worker process using a separate code, then use **添加团队成员…** again to bind a fixed member to that worker device. Start a Codex or OpenCode worker using the [worker setup](../README.md#run-a-local-team).
+1. In Tauri, open **团队 → 管理团队** and create the lead. Pair the device worker using a separate code, then add a fixed member under the lead and bind it to that worker device. Start a Codex or OpenCode worker using the [worker setup](../README.md#run-a-local-team).
 2. In Eta's **客服对话**, send a request for a result the lead can verify, such as `Calculate 8 × 9 and report the result.` Use the **蜂群模式** switch to choose between captain and swarm modes. In Tauri, open **客服 → 处理需求**, unlock with the current owner token, open the request, and select a member and runtime under **派发任务**.
 3. When the evidence arrives, choose **刷新需求**. Inspect the evidence and choose **通过验收**. Enter the reply and select **转达验收结果**. Refresh **客服对话** in Eta and open the request to see the reply.
 

@@ -15,7 +15,7 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 
 - Compare the proposed identity, device, task, lease, event, and evidence fields with current upstream source models.
 - Resolve conflicts with explicit migration decisions.
-- Windows reads file metadata for Codex and DeepSeek Harness and read-only SQLite indexes for OpenCode and WorkBuddy. Android supports [manual import of a DeepSeek Harness Mobile workspace ZIP](session-index-sync.md#import-an-android-workspace). An Android 14 emulator received and persisted all four source types from a Windows fixture scan.
+- Windows reads file metadata for Codex and DeepSeek Harness and read-only SQLite indexes for OpenCode and WorkBuddy. Android supports [manual import of a DeepSeek Harness Mobile workspace ZIP](session-index-sync.md#import-an-android-workspace-with-the-qt-client). An Android 14 emulator received and persisted all four source types from a Windows fixture scan.
 - The service supports one owner, paired devices, and preconfigured device tokens. Cover device revocation and credential recovery in the deployment check.
 - Finish versioned snapshot encoding for session-source status. Read session IDs, source status, and timestamps, and keep database paths and session content out of the shared contract.
 - Sync tracks scan completeness per source. A partial scan can upload records it found. Deletion markers require a complete scan of the same source. The SQLite outbox saves pending records across retries and splits uploads at 5,000 records or 1 MiB of JSON.
@@ -34,11 +34,11 @@ The Windows Qt client and coordination service run locally. The client pairs dev
 - Persist task state and event history across server restart and worker reconnect.
 - Document a local development and end-to-end verification path.
 
-Windows and Android share bundled HTML pages and C++/Qt business logic. The previous Qt Widgets builds ran on Windows, an Android 14 emulator, and an Android API 32 phone. See the [acceptance guide](acceptance.md) for version-specific results and remaining cross-device checks.
+The earlier Qt builds ran on Windows, an Android 14 emulator, and an Android API 32 phone. The Windows Tauri and Android Eta clients have separate interfaces. See [Architecture](architecture.md#clients) for the current client map and the [acceptance guide](acceptance.md) for version-specific results.
 
-## Milestone 4: Qt team client and multi-device operation
+## Milestone 4: Team clients and multi-device operation
 
-- Connect the mobile client to the shared team and task contracts.
+- Eta uses models generated from the Rust contract for the roster and worker assignments. Use the [architecture guide](architecture.md#shared-coordination-contracts) to track which surfaces use the shared schema.
 - Extend the task client to product team identity and device ownership after the account and pairing boundary is available.
 - Pairing, roster presence, and credential restoration after a client restart were verified in the Windows native UI and Android emulator. The Windows team page also issued a one-time pairing code and created the lead and a device-bound fixed member.
 - The Windows task detail can reassign a task after the old worker's lease expires. The same task moves to the new device queue.
@@ -59,7 +59,7 @@ Windows and Android share bundled HTML pages and C++/Qt business logic. The prev
 - Finish module-level migration and remove duplicate representations where compatibility permits.
 - The offline recovery smoke test restores paired identities, revocations, session indexes, accepted task evidence, and customer replies into a new data directory. An isolated upgrade from `7d054e7` to `1416d7e` preserved this state, and the old revision reopened the pre-upgrade backup. Verify upgrade and recovery against the live deployment.
 - The [quick start](quick-start.md) covers pairing, session indexes, and the first task. The [contribution guide](../CONTRIBUTING.md) covers testing and Git backups.
-- The [Android release script](android-release.md) builds and verifies a signed ARM64 APK. Production signing and installation verification require the deployment's release key, a maintained Qt-compatible OpenSSL build, and a physical device.
+- The [legacy Qt Android release script](android-release.md) builds and verifies a signed ARM64 APK. Production signing and installation verification require the deployment's release key, a maintained Qt-compatible OpenSSL build, and a physical device.
 - Sakura FRP account and tunnel administration and the service HTTPS probe are available via CLI. The service can terminate HTTPS directly. Local verification covered certificate validation, device pairing, and heartbeat. The development account reported two existing tunnels and a quota of two. Public verification needs a slot for the project or an existing tunnel designated for it.
 - Document the deployed endpoint and exercise device health and reconnect through a live tunnel.
 

@@ -1,106 +1,51 @@
 # Architecture
 
-## System responsibilities
+Agents-PC Team coordinates a personal, self-hosted team across devices. The customer chat records requests and relays progress. The lead agent plans work, assigns it to fixed members, and reviews evidence. Members run on paired devices and can delegate scoped work to temporary subagents. The team roster records who owns the work and where it runs.
 
-Agents-PC Team is organized around a lead agent and a set of fixed member agents. The customer-facing AI is the intake and communication surface. It captures the request, passes the request and relevant context to the lead agent, and relays progress or the accepted result to the customer.
+## Clients
 
-The lead agent is responsible for turning requests into tasks, assigning work, coordinating dependencies, reviewing evidence, and deciding whether a task is complete. Fixed member agents execute assigned tasks on their available devices. A member may create temporary subagents when the assigned task benefits from parallel or specialized work. Temporary subagents inherit a parent task and report their result to the creating member.
+| Client | Stack | Role |
+| --- | --- | --- |
+| [Windows Tauri](../apps/client-tauri/README.md) | Tauri 2, React and TypeScript, Rust, Microsoft Edge WebView2 | Customer chat, setup and pairing, team administration, task plans, evidence review, and local session index discovery and sync. The React interface calls Rust through Tauri commands. The Rust backend handles the service connection and Windows credentials. |
+| [Android Eta](../apps/client-eta/docs/AGENTS_PC_TEAM.md) | Kotlin, Jetpack Compose, Miuix | Adds a native Agents-PC Team workspace inside Eta for pairing, chat, team and device status, assigned tasks, and account session indexes. Eta's existing screens and runtime are part of the app. |
+| [Qt compatibility client](../README.md#build-the-windows-qt-client) | C++ and Qt, bundled HTML interface | Provides an existing Windows client for pairing, team and task management, and session index sync. The earlier Qt Android build is documented in the [Qt Android package guide](android-release.md). |
 
-## Components
+## Coordination and execution
 
-### Customer entry point
+The clients use one account-scoped HTTP/JSON API. The coordination service owns pairing, presence, the roster, task assignments and dependencies, leases, evidence, review decisions, and synchronized session index records.
 
-Accepts customer requests and relays updates. It creates a request for the lead agent and does not independently coordinate the team.
+- [Standalone Rust service](../services/coordination-rust/README.md) implements the common coordination workflow with SQLite. Start its Windows preview with `start-coordination-preview.cmd` on loopback port `13091`. Use a trusted HTTPS proxy for connections from other devices.
+- [JavaScript service](../services/coordination/README.md) runs on Bun by default through `start-coordination.cmd` on loopback port `13090`. Pass `-Node` to use the Node.js fallback. This implementation provides task-scoped [OpenViking reference grants](shared-memory.md) and can terminate HTTPS directly.
+- [Device workers](../services/worker-control) run separately on the assigned devices. A worker pairs with the service, claims work under a lease, executes through a runtime adapter such as Codex or OpenCode, and submits evidence. The [automated coordinator](customer-intake.md#run-the-customer-service-and-lead-agents) can manage the customer and lead workflow through the same service.
 
-### Lead-agent control plane
+Rust and the JavaScript service have separate data directories. Use the documented [backup import](../services/coordination-rust/README.md#import-a-stopped-node-backup) when rehearsing a migration from the JavaScript service.
 
-Owns the team roster, hierarchy, assignments, task dependencies, and acceptance decisions. It provides the main view for the lead agent and emits team events for other product surfaces.
+## Shared coordination contracts
 
-### Windows and Android clients
+[`packages/contracts-rs`](../packages/contracts-rs) defines the covered HTTP wire models in Rust with Serde. It owns the shapes for the roster, tasks and assignments, leases, evidence and reviews, events, and plan task inputs. Use the [wire contract guide](identity-and-task-contract.md) when changing a JSON field or enum.
 
-Provides the customer-service conversation, team graph, task board, device availability, activity, approvals, and account session index. Both platforms load the same bundled HTML interface. The C++/Qt host sends view state and invokes business actions. Coordination requests, session files, and saved credentials are handled by the host.
+| Consumer | How it uses the contract |
+| --- | --- |
+| Rust service and Tauri Rust backend | Depend directly on the crate. |
+| Tauri React frontend | Uses TypeScript types generated from the exported JSON Schema. |
+| Qt client | Uses generated validators for the coordination roster and task details. Local C++ types live in [`packages/contracts`](../packages/contracts) and [`packages/core`](../packages/core). |
+| Eta Android | Uses generated Kotlin models for the team roster and worker assignments. |
+| JavaScript service | Uses the existing HTTP handlers. The [shared acceptance suite](../services/coordination-rust/README.md#check-compatibility-and-recovery) checks wire compatibility across Rust, Bun, and Node.js. |
 
-### Coordination service
+Pairing and session index APIs have their own endpoint contracts. Service authorization, task state transitions, and SQLite migrations live in the service. [Regenerate and check the schema and client bindings](../CONTRIBUTING.md#update-coordination-contracts) when editing the crate.
 
-Stores and distributes tasks, manages handoffs and ownership, tracks leases and versions, and validates completion evidence. It is the durable task coordination boundary for member agents.
+## Device connectivity and session indexes
 
-### Worker control service
+Windows Tauri and Android Eta use the same configured HTTPS origin for a remote service. [Sakura FRP](connectivity.md) can expose that origin. After pairing, each client can prefer an advertised address on an active local subnet once it validates the TLS hostname and the coordination instance. The configured origin is available for fallback when the local route drops.
 
-Pairs devices, reports worker availability, and delivers assigned work to supported agent runtimes. It reports execution state and results back through the shared task contract.
+Windows Tauri indexes local sessions from Codex, OpenCode, DeepSeek Harness, and WorkBuddy. Eta can publish its local session index from the team workspace. The service shares IDs, sources, device IDs, timestamps, and revision metadata across the paired clients. Titles, local paths, and transcripts stay on the source device. See [session index synchronization](session-index-sync.md).
 
-### Connectivity provider
+## Request lifecycle
 
-Provides a reachable service endpoint to paired devices. A transport provider can manage a Sakura FRP tunnel while the control plane authenticates product accounts and devices independently. FRP status reports transport availability; task ownership and acceptance remain service decisions.
+1. A paired Windows or Android client submits a request in customer chat.
+2. The lead clarifies the request if needed, then assigns work to fixed members. Work with dependencies waits for accepted prerequisite evidence.
+3. A worker claims the assignment under a lease. A fixed member may delegate tasks to temporary subagents with bounded leases and recorded parentage.
+4. The worker submits evidence. The lead accepts it or returns the task for changes.
+5. The customer chat shows the result when the lead publishes the reply.
 
-### Runtime adapters
-
-Translate the product's agent and task contracts to the APIs of supported agent runtimes. Runtime-specific details remain behind these adapters.
-
-### Shared memory boundary
-
-The owner can grant fixed members read access to specific OpenViking documents through their assigned tasks. Members can delegate a subset of those references to temporary subagents. Coordination checks the device, assignment, and active lease before returning each document. See [OpenViking task references](shared-memory.md).
-
-### Session index boundary
-
-Each device enumerates supported local session indexes and sends account-owned metadata records through the control plane. The index preserves source and device ownership. Local file paths and conversation contents remain available through the source-device adapter and are not part of the shared index contract.
-
-## End-to-end request lifecycle
-
-1. The customer-service AI records a request and sends it to the lead agent. It reads structured team state for progress and outstanding decisions.
-2. The lead agent creates a parent task, identifies dependencies, and assigns work to fixed team members.
-3. The coordination service persists each task and publishes assignment changes.
-4. A worker on the selected device claims an assignment under a lease and starts the requested runtime.
-5. The fixed member may create temporary subagent tasks that reference the parent task and the member as their creator.
-6. Workers report progress, handoffs, and evidence through the coordination service.
-7. The lead agent reviews the evidence and either accepts the result, requests changes, or reassigns the work.
-8. The customer entry point relays the accepted result and relevant progress to the customer.
-9. Each paired device synchronizes changed session-index metadata under the same account. The team client lists both devices' indexes and routes an open action to the device that owns the local session.
-
-## Architectural boundaries
-
-```mermaid
-flowchart TB
-    subgraph Clients
-        Entry[Customer-facing AI]
-        Mobile[Mobile client]
-        Console[Lead-agent console]
-    end
-    subgraph Product contracts
-        Contracts[Agent, device, task, and event contracts]
-        Adapters[Runtime and transport adapters]
-    end
-    subgraph Services
-        Coordination[Coordination service]
-        Workers[Worker control service]
-        Memory[Shared memory boundary]
-    end
-    subgraph Execution devices
-        Member1[Fixed member agent]
-        Member2[Fixed member agent]
-        Subagents[Temporary subagents]
-    end
-    Entry --> Console
-    Mobile --> Contracts
-    Console --> Contracts
-    Contracts --> Coordination
-    Contracts --> Workers
-    Coordination --> Workers
-    Workers --> Adapters
-    Adapters --> Member1
-    Adapters --> Member2
-    Member1 --> Subagents
-    Member2 --> Subagents
-    Member1 <--> Memory
-    Member2 <--> Memory
-    Console <--> Memory
-```
-
-The Qt client pairs with coordination, shows the live team roster and task state, and synchronizes account session indexes. The device worker supports Codex and OpenCode. The customer coordinator uses a local decision runtime to advance requests through clarification, dispatch, evidence review, and publication.
-
-## Source mapping
-
-The candidate upstream projects and their known boundaries are recorded in [Source inventory](source-inventory.md). The coordination service is now imported behind the new product folder and retains its compatibility tests. Client behavior, runtime execution, and product account/session APIs still need explicit adapters against the shared contracts.
-
-## Deployment direction
-
-The control plane runs on a server or always-on team device. The coordination service owns device enrollment, task state, evidence, and account session-index records. Each worker executes on its assigned device. Sakura FRP can forward the HTTPS listener over a TCP tunnel while coordination authenticates the devices and owner.
+See the [acceptance guide](acceptance.md) for verified package and device combinations. The [source inventory](source-inventory.md) lists upstream projects and imported code.
