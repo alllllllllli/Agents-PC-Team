@@ -2,8 +2,8 @@
 
 GitHub 默认分支 `main` 的提交 `488e6b4` 已包含共享 Rust 契约和更新后的架构文档。现有三个 Preview 的源码压缩包对应各自的发布标签，仍保留当时的 C++ 契约描述和 Qt/HTML 架构说明。发布页已补上当前源码入口。
 
-- [查看当前架构](https://github.com/alllllllllli/Agents-PC-Team/blob/488e6b433218801c1d5aacc0e58d032d4eae89bd/docs/architecture.md)
-- [查看共享 Rust 契约](https://github.com/alllllllllli/Agents-PC-Team/tree/488e6b433218801c1d5aacc0e58d032d4eae89bd/packages/contracts-rs)
+- [查看当前架构](https://github.com/alllllllllli/Agents-PC-Team/blob/main/docs/architecture.md)
+- [查看共享 Rust 契约](https://github.com/alllllllllli/Agents-PC-Team/tree/main/packages/contracts-rs)
 - [下载已发布的预览安装包](https://github.com/alllllllllli/Agents-PC-Team/releases)
 
 ## 客户端
