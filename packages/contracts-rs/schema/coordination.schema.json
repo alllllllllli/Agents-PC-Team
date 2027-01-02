@@ -1,0 +1,753 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CoordinationContracts",
+  "type": "object",
+  "required": [
+    "assignment_detail",
+    "event",
+    "inbox_event",
+    "lease",
+    "plan_task",
+    "review_decision",
+    "roster"
+  ],
+  "properties": {
+    "assignment_detail": {
+      "$ref": "#/definitions/AssignmentDetail"
+    },
+    "event": {
+      "$ref": "#/definitions/Event_for_AnyValue"
+    },
+    "inbox_event": {
+      "$ref": "#/definitions/Event_for_String"
+    },
+    "lease": {
+      "$ref": "#/definitions/Lease"
+    },
+    "plan_task": {
+      "$ref": "#/definitions/PlanTask"
+    },
+    "review_decision": {
+      "$ref": "#/definitions/ReviewDecision"
+    },
+    "roster": {
+      "$ref": "#/definitions/Roster"
+    }
+  },
+  "definitions": {
+    "AcknowledgementState": {
+      "type": "string",
+      "enum": [
+        "none",
+        "pending",
+        "acked",
+        "timeout"
+      ]
+    },
+    "AgentRole": {
+      "type": "string",
+      "enum": [
+        "lead",
+        "member",
+        "subagent"
+      ]
+    },
+    "AgentStatus": {
+      "type": "string",
+      "enum": [
+        "idle",
+        "working",
+        "waiting",
+        "blocked",
+        "offline",
+        "unknown"
+      ]
+    },
+    "Assignment": {
+      "type": "object",
+      "required": [
+        "agent_id",
+        "device_id",
+        "runtime",
+        "state",
+        "task",
+        "task_id"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "collaboration_mode": {
+          "default": "captain",
+          "allOf": [
+            {
+              "$ref": "#/definitions/CollaborationMode"
+            }
+          ]
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "evidence_id": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "memory_refs": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "parent_agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent_task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "review_note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "runtime": {
+          "$ref": "#/definitions/Runtime"
+        },
+        "state": {
+          "$ref": "#/definitions/AssignmentState"
+        },
+        "task": {
+          "$ref": "#/definitions/Task"
+        },
+        "task_id": {
+          "type": "string"
+        }
+      }
+    },
+    "AssignmentDetail": {
+      "type": "object",
+      "required": [
+        "assignment"
+      ],
+      "properties": {
+        "assignment": {
+          "$ref": "#/definitions/Assignment"
+        },
+        "evidence": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EvidenceDetail"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      }
+    },
+    "AssignmentState": {
+      "type": "string",
+      "enum": [
+        "assigned",
+        "running",
+        "review",
+        "accepted"
+      ]
+    },
+    "CollaborationMode": {
+      "type": "string",
+      "enum": [
+        "captain",
+        "swarm"
+      ]
+    },
+    "DevicePresence": {
+      "type": "string",
+      "enum": [
+        "online",
+        "offline",
+        "unknown"
+      ]
+    },
+    "Event_for_AnyValue": {
+      "type": "object",
+      "required": [
+        "created_at",
+        "kind",
+        "payload",
+        "seq"
+      ],
+      "properties": {
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "payload": true,
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "Event_for_String": {
+      "type": "object",
+      "required": [
+        "created_at",
+        "kind",
+        "payload",
+        "seq"
+      ],
+      "properties": {
+        "actor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "kind": {
+          "type": "string"
+        },
+        "payload": {
+          "type": "string"
+        },
+        "seq": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "EvidenceDetail": {
+      "type": "object",
+      "required": [
+        "actor",
+        "admissible",
+        "created_at",
+        "evidence_id",
+        "executed",
+        "note",
+        "outcome",
+        "reasons",
+        "task_id"
+      ],
+      "properties": {
+        "acceptance_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "actor": {
+          "type": "string"
+        },
+        "admissible": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "content": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "evidence_id": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "evidence_ref": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "executed": {
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "note": {
+          "type": "string"
+        },
+        "outcome": {
+          "$ref": "#/definitions/EvidenceOutcome"
+        },
+        "reasons": {
+          "type": "string"
+        },
+        "ref_sha256": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ref_size": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "verification_method": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/VerificationMethod"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "verified_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "verified_by": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "EvidenceOutcome": {
+      "type": "string",
+      "enum": [
+        "pass",
+        "fail",
+        "unknown"
+      ]
+    },
+    "Lease": {
+      "type": "object",
+      "properties": {
+        "lease_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lease_owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lease_pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lease_start_sec": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lease_until": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        }
+      }
+    },
+    "PlanTask": {
+      "type": "object",
+      "required": [
+        "acceptance",
+        "agent_id",
+        "brief",
+        "depends_on",
+        "expected_device_id",
+        "id",
+        "runtime",
+        "title"
+      ],
+      "properties": {
+        "acceptance": {
+          "type": "string"
+        },
+        "agent_id": {
+          "type": "string"
+        },
+        "brief": {
+          "type": "string"
+        },
+        "depends_on": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "expected_device_id": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "runtime": {
+          "$ref": "#/definitions/Runtime"
+        },
+        "title": {
+          "type": "string"
+        }
+      }
+    },
+    "ReviewDecision": {
+      "type": "string",
+      "enum": [
+        "accept",
+        "return"
+      ]
+    },
+    "Roster": {
+      "type": "object",
+      "required": [
+        "account_id",
+        "agents",
+        "devices"
+      ],
+      "properties": {
+        "account_id": {
+          "type": "string"
+        },
+        "agents": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RosterAgent"
+          }
+        },
+        "devices": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RosterDevice"
+          }
+        }
+      }
+    },
+    "RosterAgent": {
+      "type": "object",
+      "required": [
+        "agent_id",
+        "name",
+        "role",
+        "status"
+      ],
+      "properties": {
+        "agent_id": {
+          "type": "string"
+        },
+        "current_task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "device_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "parent_agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "parent_task_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "role": {
+          "$ref": "#/definitions/AgentRole"
+        },
+        "status": {
+          "$ref": "#/definitions/AgentStatus"
+        },
+        "temporary": {
+          "type": "boolean"
+        }
+      }
+    },
+    "RosterDevice": {
+      "type": "object",
+      "required": [
+        "device_id",
+        "name",
+        "platform",
+        "presence"
+      ],
+      "properties": {
+        "device_id": {
+          "type": "string"
+        },
+        "last_seen_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "name": {
+          "type": "string"
+        },
+        "platform": {
+          "type": "string"
+        },
+        "presence": {
+          "$ref": "#/definitions/DevicePresence"
+        }
+      }
+    },
+    "Runtime": {
+      "type": "string",
+      "enum": [
+        "codex",
+        "opencode",
+        "manual"
+      ]
+    },
+    "Task": {
+      "type": "object",
+      "required": [
+        "acceptance",
+        "brief",
+        "created_at",
+        "created_by",
+        "lifecycle",
+        "ready",
+        "revision",
+        "task_id",
+        "title",
+        "updated_at",
+        "version"
+      ],
+      "properties": {
+        "acceptance": {
+          "type": "string"
+        },
+        "ack_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "ack_deadline_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "ack_state": {
+          "default": "none",
+          "allOf": [
+            {
+              "$ref": "#/definitions/AcknowledgementState"
+            }
+          ]
+        },
+        "blockedBy": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "brief": {
+          "type": "string"
+        },
+        "created_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "created_by": {
+          "type": "string"
+        },
+        "lease_host": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lease_owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "lease_pid": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lease_start_sec": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lease_until": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "lifecycle": {
+          "$ref": "#/definitions/TaskLifecycle"
+        },
+        "owner_session": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ready": {
+          "type": "boolean"
+        },
+        "request_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "require_independent_review": {
+          "default": 0,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "revision": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "stale": {
+          "default": 0,
+          "type": "integer",
+          "format": "uint8",
+          "minimum": 0.0
+        },
+        "stale_at": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        },
+        "updated_at": {
+          "type": "integer",
+          "format": "int64"
+        },
+        "version": {
+          "type": "integer",
+          "format": "uint64",
+          "minimum": 0.0
+        },
+        "writeScopeWarnings": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "writeScopes": {
+          "default": [],
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "TaskLifecycle": {
+      "type": "string",
+      "enum": [
+        "open",
+        "claimed",
+        "working",
+        "blocked",
+        "done",
+        "canceled"
+      ]
+    },
+    "VerificationMethod": {
+      "type": "string",
+      "enum": [
+        "disk-hash",
+        "manual-review",
+        "test-run"
+      ]
+    }
+  }
+}
